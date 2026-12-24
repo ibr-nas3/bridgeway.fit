@@ -17,7 +17,7 @@ const organisation = (origin: string) => ({
   // Search engines are told how to get in touch only once there is somebody to answer.
   ...(business.email.isPlaceholder ? {} : { contactPoint: {
     "@type": "ContactPoint", contactType: "customer support", email: business.email.address,
-    hoursAvailable: business.hours.filter((h) => h.opens).map((h) => ({ "@type": "OpeningHoursSpecification", dayOfWeek: h.days, opens: h.opens, closes: h.closes })),
+    ...(business.hoursArePlaceholders ? {} : { hoursAvailable: business.hours.filter((h) => h.opens).map((h) => ({ "@type": "OpeningHoursSpecification", dayOfWeek: h.days, opens: h.opens, closes: h.closes })) }),
   } }),
 });
 
@@ -236,7 +236,7 @@ export function FaqPage({ page }: { page: PageInfo }) {
 }
 
 export const ContactPage = ({ page }: { page: PageInfo }) => (
-  <Layout page={page} title="Contact" description="How to get in touch with Bridgeway." structuredData={organisation(page.origin)} narrow={business.email.isPlaceholder}>
+  <Layout page={page} title="Contact" description="How to get in touch with Bridgeway." structuredData={organisation(page.origin)} narrow={business.email.isPlaceholder || business.hoursArePlaceholders}>
     <h1>Contact</h1>
     {business.email.isPlaceholder ? <>
       <p class="intro">We're not taking messages yet. Sign-up isn't open, so for now the best way to see whether Bridgeway suits you is to try it.</p>
@@ -244,12 +244,12 @@ export const ContactPage = ({ page }: { page: PageInfo }) => (
         .map(([href, name, about]) => <li><a href={href}><b>{name}</b><small>{about}</small></a></li>)}</ul></div>
     </> : <>
       <p class="intro">Questions about a client plan or using Bridgeway as a PT? You may find a quick answer in the <a href="/faq">FAQ</a>.</p>
-      <div class="two">
+      <div class={business.hoursArePlaceholders ? undefined : "two"}>
         <div class="card">
           <h2>Email</h2><EmailAddress />
           {!business.phone.isPlaceholder && <><h2>Phone</h2><PhoneNumber /></>}
         </div>
-        <div class="card"><h2>Hours</h2><Hours /></div>
+        {!business.hoursArePlaceholders && <div class="card"><h2>Hours</h2><Hours /></div>}
       </div>
     </>}
   </Layout>

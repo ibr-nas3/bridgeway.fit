@@ -16,10 +16,11 @@ export const business = {
   locale: "en-GB",
   currency: "GBP",
   timeZone: "Europe/London",
-  email: { address: "hello@bridgeway.example", isPlaceholder: true }, // PLACEHOLDER: .example addresses do not receive mail
+  email: { address: "hello@bridgeway.fit", isPlaceholder: false }, // Cloudflare Email Routing forwards this to a private inbox
   phone: { display: "020 7946 0000", isPlaceholder: true }, // PLACEHOLDER: Ofcom number reserved for drama use
   address: "Business address to be added", // PLACEHOLDER
   legalEntity: "Legal entity name to be added", // PLACEHOLDER
+  hoursArePlaceholders: true, // PLACEHOLDER: not confirmed, so the site leaves them out
   hours: [
     { label: "Monday to Friday", days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], opens: "06:00", closes: "21:00", display: "6am to 9pm" },
     { label: "Saturday", days: ["Saturday"], opens: "08:00", closes: "14:00", display: "8am to 2pm" },

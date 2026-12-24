@@ -42,6 +42,11 @@ describe("pages", () => {
     expect((await get("/", undefined, on)).headers.get("X-Robots-Tag")).toBeNull();
     expect((await get("/pt", undefined, on)).headers.get("X-Robots-Tag")).toBe("noindex");
   });
+  it("gives a real address to write to, and no details that are still placeholders", async () => {
+    const html = await (await get("/contact")).text();
+    expect(html).toContain('href="mailto:hello@bridgeway.fit"');
+    expect(html).not.toMatch(/Placeholder|020 7946|opens|Hours/);
+  });
 });
 
 describe("client plans", () => {
