@@ -53,7 +53,8 @@ main { padding-block: 2rem 4rem; }
 .brand svg { fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; }
 .your-plan { border: 1px solid #9dbcbc; border-radius: var(--radius); padding: .4rem .8rem; text-decoration: none; }
 .site-header nav { grid-column: 1 / -1; }
-.site-header nav ul, .pt-nav ul { display: flex; flex-wrap: wrap; gap: 0 1.125rem; list-style: none; padding: 0; margin-block: 0; }
+.site-header nav ul, .pt-nav ul { display: flex; flex-wrap: wrap; gap: 0 clamp(.7rem, 3.2vw, 1.25rem); list-style: none; padding: 0; margin-block: 0; }
+@media (max-width: 26rem) { .site-header nav { font-size: 1rem; } }
 .site-header nav a, .pt-nav a { display: block; padding: .5rem 0; text-decoration: none; border-bottom: 3px solid transparent; }
 .site-header nav a:hover, .pt-nav a:hover, .site-header [aria-current], .pt-nav [aria-current] { border-bottom-color: currentColor; }
 .site-header .your-plan[aria-current] { border-color: #fff; }
@@ -116,7 +117,7 @@ input:disabled, select:disabled, textarea:disabled { background: #e4eceb; }
 .options label { display: flex; align-items: center; gap: .5rem; min-height: 2.75rem; padding: .4rem .8rem; font-weight: 400; background: var(--paper); border: 1px solid var(--control); border-radius: var(--radius); cursor: pointer; }
 .options label:has(:checked) { background: #d7e8e7; border-color: var(--deep); box-shadow: inset 0 0 0 1px var(--deep); }
 input[type=radio], input[type=checkbox] { width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--deep); flex: none; }
-.scale .options { display: grid; grid-template-columns: repeat(auto-fill, minmax(3.25rem, 1fr)); max-width: 44rem; }
+.scale .options { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.9rem, 1fr)); max-width: 44rem; }
 .scale .options label { flex-direction: column; gap: .2rem; padding: .45rem .25rem; justify-content: center; }
 .check { display: flex; gap: .6rem; align-items: center; min-height: 2.75rem; font-weight: 400; margin-bottom: .75rem; }
 form:has([name=cadence][value=payg]:checked) .recurring-only,
@@ -125,6 +126,8 @@ form:has([name=cadence]:checked):not(:has([name=cadence][value=payg]:checked)) .
 .error-summary h2 { font-size: 1.1875rem; }
 .error-summary ul { margin: 0; }
 .error-summary a { color: var(--alert); }
+
+input:not([type=radio], [type=checkbox]), select { height: 3rem; }
 
 /* Plan prices */
 .plan-compare { list-style: none; padding: 0; display: grid; border-top: 3px solid var(--deep); }
@@ -142,7 +145,7 @@ form:has([name=cadence]:checked):not(:has([name=cadence][value=payg]:checked)) .
 .price-block .lead dd { font-weight: 400; }
 .price-block strong { font-size: 1.875rem; line-height: 1.2; }
 .details dt { color: var(--quiet); }
-.details div { display: grid; grid-template-columns: 7rem 1fr; justify-content: start; }
+.details div { display: grid; grid-template-columns: 8.25rem 1fr; justify-content: start; }
 .details dd { min-width: 0; }
 .split { display: grid; gap: 2rem; margin-block: 1.5rem; }
 .split > section { margin-top: 0; }

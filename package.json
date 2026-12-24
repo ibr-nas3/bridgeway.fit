@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:migrate": "wrangler d1 migrations apply DB --local",
-    "db:seed": "node scripts/seed.ts --local"
+    "db:seed": "node scripts/seed.ts --local",
+    "db:seed:remote": "node scripts/seed.ts --remote"
   },
   "dependencies": {
     "hono": "^5.0.5"

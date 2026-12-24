@@ -191,7 +191,7 @@ export function PlanFormPage({ page, state, planId }: { page: PageInfo; state: F
         <Field state={state} name="suits" label="Who it suits" hint="Clients see this when comparing plans." maxlength={200} multiline />
         <Choices state={state} name="cadence" legend="How it is billed" options={[["monthly", "Monthly"], ["yearly", "Yearly"], ["payg", "Pay as you go"]]} />
         <div class="field-row">
-          <div class="recurring-only"><Field state={state} name="sessions" label="Sessions in each period" hint="For each month or year billed." type="number" min={1} max={400} required={false} width="short" /></div>
+          <div class="recurring-only"><Field state={state} name="sessions" label="Sessions in each period" hint="For each month or year billed." type="number" min={1} max={400} width="short" /></div>
           <Field state={state} name="minutes" label="Session length in minutes" type="number" min={10} max={240} width="short" />
         </div>
         <div class="field-row">
