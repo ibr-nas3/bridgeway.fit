@@ -32,12 +32,22 @@ export function describeCheckIn(c: CheckIn): string {
     case "flare_up": return `Pain ${a.pain}/10`;
   }
 }
-/** Points a PT may want to look at. These compare against the PT's own limits and give no advice. */
+/** Symptom tags that are always marked for review. */
+const REVIEW_SYMPTOMS: readonly (keyof typeof SYMPTOMS)[] = ["swelling", "sharp_pain", "pins_needles"];
+/** Points a PT may want to look at: the PT's own limits, plus answers that are always marked. They give no advice. */
 export function reviewReasons(c: CheckIn, plan: RehabPlan): string[] {
   const reasons: string[] = [];
   if (c.method === "flare_up") reasons.push("Flare-up flagged");
   if (typeof c.answers.pain === "number" && c.answers.pain > plan.painCap) reasons.push(`Pain above the cap of ${plan.painCap}`);
   if (typeof c.answers.completion === "number" && c.answers.completion < 50) reasons.push("Less than half completed");
+  if (c.method === "pulse") {
+    if (c.answers.pain === "more") reasons.push("More pain than last time");
+    if (c.answers.ready === "no") reasons.push("Not ready for the next session");
+  }
+  if (c.method === "symptoms" && Array.isArray(c.answers.tags)) {
+    const { tags } = c.answers;
+    reasons.push(...REVIEW_SYMPTOMS.filter((tag) => tags.includes(tag)).map((tag) => SYMPTOMS[tag]));
+  }
   return reasons;
 }
 

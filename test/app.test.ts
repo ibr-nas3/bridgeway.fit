@@ -127,6 +127,26 @@ describe("rehab work", () => {
     expect((await post("/client/example-a/check-in/questionnaire", { pain: "12" })).status).toBe(422);
     expect((await get("/client/example-b/check-in/pulse")).status).toBe(404);
   });
+  it.each([
+    ["pulse", { pain: "more", effort: "right", ready: "yes" }, "Review: More pain than last time"],
+    ["pulse", { pain: "same", effort: "right", ready: "no" }, "Review: Not ready for the next session"],
+    ["symptoms", { tags: "swelling" }, "Review: Swelling"],
+    ["symptoms", { tags: "sharp_pain" }, "Review: Sharp pain"],
+    ["symptoms", { tags: "pins_needles" }, "Review: Pins and needles"],
+  ])("marks a %s check-in for review: %o", async (method, answers, expected) => {
+    expect(await text(get("/pt/rehab/example-a"))).not.toContain(expected);
+    expect((await post(`/client/example-a/check-in/${method}`, answers as Record<string, string>)).status).toBe(303);
+    expect(await text(get("/pt/rehab/example-a"))).toContain(expected);
+  });
+  it("does not mark milder pulse answers or symptoms for review", async () => {
+    const reviews = async () => (await text(get("/pt/rehab/example-a"))).split("Review:").length;
+    const before = await reviews();
+    expect((await post("/client/example-a/check-in/pulse", { pain: "same", effort: "hard", ready: "unsure" })).status).toBe(303);
+    for (const tags of ["none", "stiffness", "soreness", "tired"]) {
+      expect((await post("/client/example-a/check-in/symptoms", { tags })).status).toBe(303);
+    }
+    expect(await reviews()).toBe(before);
+  });
   it("creates a rehab plan, then makes it read-only once archived", async () => {
     const r = await post("/pt/rehab/new", { clientLabel: "C9", title: "Back care", goal: "Garden for an hour", startDate: "2026-06-01", sessionsPerWeek: "2", painCap: "3", checkInEveryDays: "7" });
     const path = r.headers.get("Location")!;
