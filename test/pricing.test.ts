@@ -15,7 +15,6 @@ const quote = (plan: ClientPlan, quantity = 1, siblings = plans) => {
 describe("client plan pricing", () => {
   it("adds the joining fee to the first payment only", () => {
     const q = quote(monthly);
-    expect(q.planKey).toBe("example-pt/example-monthly");
     expect(q.lineItems.map((l) => [l.kind, l.totalPence])).toEqual([["plan", 18000], ["joining_fee", 4900]]);
     expect(q.firstPaymentPence).toBe(22900);
     expect(q.renewal).toEqual({ amountPence: 18000, cadence: "monthly" });
@@ -25,8 +24,8 @@ describe("client plan pricing", () => {
   it("derives the price per session and savings", () => {
     expect(quote(monthly).perSession).toEqual({ pence: 4500, isExact: true });
     expect(quote(yearly).perSession).toEqual({ pence: 3750, isExact: true });
-    expect(quote(yearly).saving).toEqual({ pence: 36000, comparedWith: "Example Monthly", period: "year" });
-    expect(quote(monthly).saving).toEqual({ pence: 2000, comparedWith: "Example Pay as you go", period: "month" });
+    expect(quote(yearly).saving).toMatchObject({ pence: 36000, comparedWith: "Example Monthly", period: "year" });
+    expect(quote(monthly).saving).toMatchObject({ pence: 2000, comparedWith: "Example Pay as you go", period: "month" });
   });
   it("follows a PT's price change", () => {
     const dearer = { ...monthly, pricePence: 20000 };
@@ -40,6 +39,11 @@ describe("client plan pricing", () => {
     expect(quote(yearly, 1, [{ ...monthly, archivedAt: "2026-01-01" }]).saving).toBeNull();
     expect(quote(yearly, 1, [{ ...monthly, pricePence: 15000 }]).saving).toBeNull();
     expect(quote(yearly, 1, [monthly, { ...monthly, name: "Cheaper", pricePence: 16000 }]).saving).toMatchObject({ pence: 12000, comparedWith: "Cheaper" });
+  });
+  it("claims no saving that a bigger joining fee takes back in the first year", () => {
+    expect(quote({ ...monthly, joiningFeePence: 0 }).saving).toMatchObject({ pence: 2000, isBeforeFee: false });
+    expect(quote({ ...monthly, joiningFeePence: 4900 }).saving).toMatchObject({ pence: 2000, isBeforeFee: true });
+    expect(quote({ ...monthly, joiningFeePence: 24000 }).saving).toBeNull();
   });
   it("prices pay as you go by quantity with no fee or renewal", () => {
     const q = quote(payg, 10);

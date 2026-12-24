@@ -1,15 +1,18 @@
 import { Hono } from "hono";
-import { pageInfo, type AppEnv, type Ctx } from "../context.ts";
+import { currentTime, pageInfo, type AppEnv, type Ctx } from "../context.ts";
 import { createPlan, getEntitlement, listPlans, listPts, setPlanArchived, updatePlan } from "../db/plans.ts";
-import { archiveRehabPlan, createRehabPlan, getRehabDetail, listActivity, listRehabPlans, saveAnnotation, saveExercise, updateRehabPlan, type RehabDetail } from "../db/rehab.ts";
+import { addExercise, addNote, archiveRehabPlan, changeExercise, createRehabPlan, editNote, getRehabDetail, listActivity, listClients, markLookedAt, removeNote, updateRehabPlan, type RehabDetail, type Reply } from "../db/rehab.ts";
 import { canEditPlan, canStartPlan, caseloadStatus, isActive } from "../domain/caseload.ts";
-import { ukDay, weekOf } from "../domain/dates.ts";
+import { ukDay } from "../domain/dates.ts";
+import { currentWeek, openCheckIns } from "../domain/review.ts";
 import { penceToInput } from "../domain/money.ts";
-import type { Pt } from "../domain/types.ts";
+import type { Exercise, Pt, RehabPlan } from "../domain/types.ts";
 import { validateAnnotation, validateExercise, validatePlan, validateRehabPlan, type Form } from "../domain/validation.ts";
 import type { FormState } from "../views/forms.tsx";
 import { PlanBuilderPage, PlanFormPage } from "../views/plans.tsx";
-import { CaseloadPage, EditEntryPage, RehabFormPage, RehabListPage, RehabPage } from "../views/rehab.tsx";
+import { clientRows } from "../views/clients.tsx";
+import { ExercisePage, NotePage, RehabFormPage, RehabListPage, RehabPage, TodayPage } from "../views/workspace.tsx";
+import { ClientPage } from "../views/client.tsx";
 import { MessagePage } from "../views/site.tsx";
 
 export const ptRoutes = new Hono<AppEnv>();
@@ -22,24 +25,25 @@ async function currentPt(c: Ctx): Promise<Pt> {
   return pt;
 }
 async function caseload(c: Ctx, pt: Pt, now: Date) {
-  const [activity, entitlement] = await Promise.all([listActivity(c.env.DB, pt.id), getEntitlement(c.env.DB, pt.id)]);
+  const [activity, entitlement] = await Promise.all([listActivity(c.env.DB, pt.id, now), getEntitlement(c.env.DB, pt.id)]);
   if (!entitlement) throw new Error(`No entitlement for ${pt.id}`);
   return { activity, entitlement, status: caseloadStatus(activity, entitlement, now) };
 }
 async function rehabRows(c: Ctx, pt: Pt, now: Date) {
   const load = await caseload(c, pt, now);
   const active = new Set(load.activity.filter((a) => isActive(a, now)).map((a) => a.id));
-  return { ...load, rows: (await listRehabPlans(c.env.DB, pt.id)).map((plan) => ({ plan, active: active.has(plan.id) })) };
+  return { ...load, rows: clientRows(await listClients(c.env.DB, pt.id, now), now).map((row) => ({ ...row, active: active.has(row.plan.id) })) };
 }
 
 ptRoutes.get("/", async (c) => {
   const pt = await currentPt(c);
-  const { entitlement, status, rows } = await rehabRows(c, pt, new Date());
-  return c.html(<CaseloadPage page={pageInfo(c)} pt={pt} entitlement={entitlement} status={status} rows={rows} />);
+  const now = await currentTime(c);
+  const { entitlement, status, rows } = await rehabRows(c, pt, now);
+  return c.html(<TodayPage page={pageInfo(c)} pt={pt} entitlement={entitlement} status={status} rows={rows} now={now} />);
 });
 
 // Client plans
-ptRoutes.get("/plans", async (c) => c.html(<PlanBuilderPage page={pageInfo(c)} plans={await listPlans(c.env.DB, (await currentPt(c)).id)} />));
+ptRoutes.get("/plans", async (c) => c.html(<PlanBuilderPage page={pageInfo(c)} plans={await listPlans(c.env.DB, (await currentPt(c)).id)} saved={c.req.query("saved")} />));
 ptRoutes.get("/plans/new", (c) => c.html(<PlanFormPage page={pageInfo(c)} planId={null} state={{ values: { cadence: "monthly", minutes: "60", minQuantity: "1", maxQuantity: "10" }, errors: {} }} />));
 ptRoutes.post("/plans/new", async (c) => {
   const pt = await currentPt(c);
@@ -47,7 +51,7 @@ ptRoutes.post("/plans/new", async (c) => {
   const result = validatePlan(values);
   if (!result.ok) return c.html(<PlanFormPage page={pageInfo(c)} planId={null} state={{ values, errors: result.errors }} />, 422);
   await createPlan(c.env.DB, pt.id, result.value, new Date());
-  return c.redirect("/pt/plans", 303);
+  return c.redirect("/pt/plans?saved=created", 303);
 });
 ptRoutes.on(["GET", "POST"], "/plans/:id/edit", async (c) => {
   const pt = await currentPt(c);
@@ -58,7 +62,7 @@ ptRoutes.on(["GET", "POST"], "/plans/:id/edit", async (c) => {
     const result = validatePlan(values);
     if (!result.ok) return c.html(<PlanFormPage page={pageInfo(c)} planId={plan.id} state={{ values, errors: result.errors }} />, 422);
     await updatePlan(c.env.DB, pt.id, plan.id, result.value, new Date());
-    return c.redirect("/pt/plans", 303);
+    return c.redirect("/pt/plans?saved=edited", 303);
   }
   const values: Form = {
     name: plan.name, suits: plan.suits, cadence: plan.cadence, sessions: String(plan.sessionsPerUnit), minutes: String(plan.sessionMinutes),
@@ -69,30 +73,37 @@ ptRoutes.on(["GET", "POST"], "/plans/:id/edit", async (c) => {
 });
 ptRoutes.post("/plans/:id/:action{archive|restore}", async (c) => {
   const pt = await currentPt(c);
-  await setPlanArchived(c.env.DB, pt.id, c.req.param("id"), c.req.param("action") === "archive" ? new Date().toISOString() : null);
-  return c.redirect("/pt/plans", 303);
+  const archive = c.req.param("action") === "archive";
+  if (!(await listPlans(c.env.DB, pt.id)).some((p) => p.id === c.req.param("id"))) return c.notFound();
+  await setPlanArchived(c.env.DB, pt.id, c.req.param("id"), archive ? new Date().toISOString() : null);
+  return c.redirect(`/pt/plans?saved=${archive ? "archived" : "restored"}`, 303);
 });
 
 // Rehab plans
 ptRoutes.get("/rehab", async (c) => {
-  const { rows, status } = await rehabRows(c, await currentPt(c), new Date());
-  return c.html(<RehabListPage page={pageInfo(c)} rows={rows} status={status} canStart={canStartPlan(status)} />);
+  const now = await currentTime(c);
+  const { rows, status } = await rehabRows(c, await currentPt(c), now);
+  const search = (c.req.query("q") ?? "").trim().slice(0, 80);
+  const isArchive = c.req.query("show") === "archived";
+  const wanted = search.toLocaleLowerCase("en-GB");
+  const shown = rows.filter(({ plan }) => Boolean(plan.archivedAt) === isArchive && `${plan.clientLabel} ${plan.title}`.toLocaleLowerCase("en-GB").includes(wanted));
+  return c.html(<RehabListPage page={pageInfo(c)} rows={shown} search={search} isArchive={isArchive} status={status} canStart={canStartPlan(status)} now={now} />);
 });
 ptRoutes.on(["GET", "POST"], "/rehab/new", async (c) => {
   const pt = await currentPt(c);
-  const now = new Date();
+  const now = await currentTime(c);
   if (!canStartPlan((await caseload(c, pt, now)).status)) return overCap(c);
   if (c.req.method === "POST") {
     const values = await readForm(c);
-    const result = validateRehabPlan(values);
-    if (!result.ok) return c.html(<RehabFormPage page={pageInfo(c)} planId={null} state={{ values, errors: result.errors }} />, 422);
-    return c.redirect(`/pt/rehab/${await createRehabPlan(c.env.DB, pt.id, result.value, now)}`, 303);
+    const result = validateRehabPlan(values, now);
+    if (!result.ok) return c.html(<RehabFormPage page={pageInfo(c)} plan={null} isStartLocked={false} state={{ values, errors: result.errors }} />, 422);
+    return c.redirect(`/pt/rehab/${await createRehabPlan(c.env.DB, pt.id, result.value, now)}?saved=created#saved`, 303);
   }
-  return c.html(<RehabFormPage page={pageInfo(c)} planId={null} state={{ values: { startDate: ukDay(now), sessionsPerWeek: "2", painCap: "4", checkInEveryDays: "7", methods: ["pulse", "symptoms", "flare_up"] }, errors: {} }} />);
+  return c.html(<RehabFormPage page={pageInfo(c)} plan={null} isStartLocked={false} state={{ values: { startDate: ukDay(now), sessionsPerWeek: "2", painCap: "4", checkInEveryDays: "7", methods: ["pulse", "symptoms"] }, errors: {} }} />);
 });
 
 const overCap = (c: Ctx) => c.html(
-  <MessagePage page={pageInfo(c)} title="Active plan cap reached"><p>Nothing was saved. Archive a plan or raise your cap to start or resume others.</p><p><a href="/pt">See your caseload</a></p></MessagePage>, 409);
+  <MessagePage page={pageInfo(c)} title="Active plan cap reached"><p>Nothing was saved. Archive a plan to make room before starting or resuming others.</p><p><a href="/pt">See your caseload</a></p></MessagePage>, 409);
 const readOnly = (c: Ctx) => c.html(
   <MessagePage page={pageInfo(c)} title="This rehab plan is archived"><p>Nothing was saved. Archived plans are read-only.</p><p><a href="/pt/rehab">All rehab plans</a></p></MessagePage>, 409);
 
@@ -103,22 +114,59 @@ async function openPlan(c: Ctx, id: string, now: Date) {
   if (!detail || !activity) return null;
   return { detail, status: load.status, edit: canEditPlan(activity, load.status, now) };
 }
-const blankAnnotation = (detail: RehabDetail, now: Date): FormState => ({ values: { week: String(weekOf(detail.plan.startDate, now)), kind: "general" }, errors: {} });
-const blankExercise: FormState = { values: {}, errors: {} };
+const blank: FormState = { values: {}, errors: {} };
+const listOf = (value: string | string[] | undefined) => (Array.isArray(value) ? value : value ? [value] : []);
+/** The check-ins a note answers: the only one waiting, or the ones the PT ticked. Any others are left waiting. */
+function replyFrom(values: Form): Reply | null {
+  const answered = [...(values.save === "reply" ? listOf(values.open) : []), ...listOf(values.answers)];
+  return answered.length ? { answered, shown: listOf(values.shown) } : null;
+}
+const isUnderWay = ({ annotations, checkIns }: RehabDetail) => annotations.length + checkIns.length > 0;
+const exerciseValues = (x: Pick<Exercise, "name" | "sets" | "reps" | "tempo" | "how" | "status">): Form =>
+  ({ name: x.name, sets: String(x.sets), reps: x.reps, tempo: x.tempo, how: x.how, status: x.status });
+const planValues = (p: Pick<RehabPlan, "clientLabel" | "title" | "goal" | "startDate" | "sessionsPerWeek" | "painCap" | "checkInEveryDays" | "methods" | "aboveCap">): Form => ({
+  clientLabel: p.clientLabel, title: p.title, goal: p.goal, startDate: p.startDate, sessionsPerWeek: String(p.sessionsPerWeek),
+  painCap: String(p.painCap), checkInEveryDays: String(p.checkInEveryDays), methods: [...p.methods], aboveCap: p.aboveCap,
+});
+/** A form remembers what it was filled in from, so an old tab cannot undo a newer change without the PT seeing it. */
+const isStale = (was: Form[string], current: Form, asked: Form) =>
+  typeof was === "string" && was !== JSON.stringify(current) && JSON.stringify(asked) !== JSON.stringify(current);
+const STALE = "This has changed since you opened the page, so nothing was saved. This is how it is now. Make your change again.";
 
 ptRoutes.get("/rehab/:id", async (c) => {
-  const now = new Date();
+  const now = await currentTime(c);
   const open = await openPlan(c, c.req.param("id"), now);
   if (!open) return c.notFound();
-  return c.html(<RehabPage page={pageInfo(c)} {...open} now={now} annotation={blankAnnotation(open.detail, now)} exercise={blankExercise} />);
+  return c.html(<RehabPage page={pageInfo(c)} {...open} now={now} note={blank} exercise={blank} saved={c.req.query("saved")} showAll={c.req.query("weeks") === "all"} />);
+});
+ptRoutes.get("/rehab/:id/preview", async (c) => {
+  const now = await currentTime(c);
+  const open = await openPlan(c, c.req.param("id"), now);
+  return open ? c.html(<ClientPage page={pageInfo(c)} detail={open.detail} now={now} mode="pt" sent={false} />) : c.notFound();
+});
+// Allowed over the cap too: it adds no activity, and a PT must always be able to deal with what a client sent.
+ptRoutes.post("/rehab/:id/looked", async (c) => {
+  const now = await currentTime(c);
+  const open = await openPlan(c, c.req.param("id"), now);
+  if (!open) return c.notFound();
+  if (open.edit === "archived") return readOnly(c);
+  const values = await readForm(c);
+  await markLookedAt(c.env.DB, open.detail.plan.id, [...listOf(values.open), ...listOf(values.shown)], now);
+  return c.redirect(`/pt/rehab/${open.detail.plan.id}?saved=looked#saved`, 303);
 });
 ptRoutes.post("/rehab/:id/archive", async (c) => {
-  const now = new Date();
+  const now = await currentTime(c);
   const open = await openPlan(c, c.req.param("id"), now);
   if (!open) return c.notFound();
   if (open.edit === "archived") return readOnly(c);
   // Archiving is always allowed, including over the cap, because it is how a PT makes room.
-  if ((await readForm(c)).confirm !== "yes") {
+  const values = await readForm(c);
+  // Something sent while the PT had the page open must be seen before the plan closes over it.
+  const unseen = openCheckIns(open.detail.checkIns).filter((x) => !listOf(values.open).includes(x.id));
+  if (unseen.length) {
+    return c.html(<MessagePage page={pageInfo(c)} title="Your client has sent something"><p>It arrived after you opened the plan, so nothing was archived. Read it first.</p><p><a class="button" href={`/pt/rehab/${open.detail.plan.id}`}>Open the plan</a></p></MessagePage>, 409);
+  }
+  if (values.confirm !== "yes") {
     return c.html(<MessagePage page={pageInfo(c)} title="Confirm the archive"><p>Tick the box to confirm. Nothing was changed.</p><p><a href={`/pt/rehab/${open.detail.plan.id}#archive`}>Back to the plan</a></p></MessagePage>, 422);
   }
   await archiveRehabPlan(c.env.DB, open.detail.plan.id, now);
@@ -126,59 +174,110 @@ ptRoutes.post("/rehab/:id/archive", async (c) => {
 });
 
 ptRoutes.on(["GET", "POST"], "/rehab/:id/edit", async (c) => {
-  const open = await openPlan(c, c.req.param("id"), new Date());
+  const now = await currentTime(c);
+  const open = await openPlan(c, c.req.param("id"), now);
   if (!open) return c.notFound();
   if (open.edit !== "ok") return open.edit === "archived" ? readOnly(c) : overCap(c);
   const { plan } = open.detail;
+  const isStartLocked = isUnderWay(open.detail);
+  const current = planValues(plan);
+  const was = JSON.stringify(current);
   if (c.req.method === "POST") {
     const values = await readForm(c);
-    const result = validateRehabPlan(values);
-    if (!result.ok) return c.html(<RehabFormPage page={pageInfo(c)} planId={plan.id} state={{ values, errors: result.errors }} />, 422);
-    await updateRehabPlan(c.env.DB, plan.id, result.value);
-    return c.redirect(`/pt/rehab/${plan.id}`, 303);
+    const result = validateRehabPlan(values, now, isStartLocked ? plan.startDate : undefined);
+    if (!result.ok) return c.html(<RehabFormPage page={pageInfo(c)} plan={plan} isStartLocked={isStartLocked} was={values.was} state={{ values, errors: result.errors }} />, 422);
+    if (isStale(values.was, current, planValues(result.value))) {
+      return c.html(<RehabFormPage page={pageInfo(c)} plan={plan} isStartLocked={isStartLocked} was={was} state={{ values: { ...current, why: values.why }, errors: { clientLabel: STALE } }} />, 409);
+    }
+    await updateRehabPlan(c.env.DB, plan, result.value, isStartLocked, currentWeek(plan, now), now);
+    return c.redirect(`/pt/rehab/${plan.id}?saved=plan#saved`, 303);
   }
-  const values: Form = {
-    clientLabel: plan.clientLabel, title: plan.title, goal: plan.goal, startDate: plan.startDate, sessionsPerWeek: String(plan.sessionsPerWeek),
-    painCap: String(plan.painCap), checkInEveryDays: String(plan.checkInEveryDays), methods: plan.methods,
-  };
-  return c.html(<RehabFormPage page={pageInfo(c)} planId={plan.id} state={{ values, errors: {} }} />);
+  return c.html(<RehabFormPage page={pageInfo(c)} plan={plan} isStartLocked={isStartLocked} was={was} state={{ values: current, errors: {} }} />);
 });
 
-/** Adds (no entry id) or edits an annotation or exercise. */
-ptRoutes.on(["GET", "POST"], ["/rehab/:id/:what{annotations|exercises}", "/rehab/:id/:what{annotations|exercises}/:entry"], async (c) => {
-  const now = new Date();
+/** Loads the plan for a page that changes it, or answers with why it cannot be changed. */
+async function editable(c: Ctx, now: Date) {
   const open = await openPlan(c, c.req.param("id")!, now);
-  if (!open) return c.notFound();
-  if (open.edit !== "ok") return open.edit === "archived" ? readOnly(c) : overCap(c);
-  const { detail } = open;
-  const kind = c.req.param("what") === "annotations" ? "annotation" : "exercise";
-  const entryId = c.req.param("entry") ?? null;
-  const annotation = detail.annotations.find((a) => a.id === entryId);
-  const exercise = detail.exercises.find((x) => x.id === entryId);
-  if (entryId && !(kind === "annotation" ? annotation : exercise)) return c.notFound();
-  const back = `/pt/rehab/${detail.plan.id}`;
+  if (!open) return { refused: c.notFound() } as const;
+  if (open.edit !== "ok") return { refused: open.edit === "archived" ? readOnly(c) : overCap(c) } as const;
+  return { open, detail: open.detail, back: `/pt/rehab/${open.detail.plan.id}` } as const;
+}
+const ids = (detail: RehabDetail) => detail.exercises.map((x) => x.id);
 
-  if (c.req.method === "GET") {
-    if (!entryId) return c.redirect(back);
-    const values: Form = annotation
-      ? { week: String(annotation.week), kind: annotation.kind, exerciseId: annotation.exerciseId ?? "", body: annotation.body }
-      : { name: exercise!.name, sets: String(exercise!.sets), reps: exercise!.reps, tempo: exercise!.tempo };
-    return c.html(<EditEntryPage page={pageInfo(c)} plan={detail.plan} exercises={detail.exercises} state={{ values, errors: {} }} action={c.req.path} kind={kind} />);
-  }
-
+ptRoutes.post("/rehab/:id/annotations", async (c) => {
+  const now = await currentTime(c);
+  const found = await editable(c, now);
+  if (found.refused) return found.refused;
+  const { open, detail, back } = found;
   const values = await readForm(c);
-  let state: FormState;
-  if (kind === "annotation") {
-    const result = validateAnnotation(values, detail.exercises.map((x) => x.id));
-    if (result.ok) { await saveAnnotation(c.env.DB, detail.plan.id, entryId, result.value, now); return c.redirect(back, 303); }
-    state = { values, errors: result.errors };
-  } else {
-    const result = validateExercise(values);
-    if (result.ok) { await saveExercise(c.env.DB, detail.plan.id, entryId, result.value); return c.redirect(back, 303); }
-    state = { values, errors: result.errors };
+  const result = validateAnnotation(values, ids(detail));
+  if (!result.ok) {
+    return c.html(<RehabPage page={{ ...pageInfo(c), path: back }} {...open} now={now} note={{ values, errors: result.errors }} exercise={blank} saved={undefined} showAll={false} />, 422);
   }
-  if (entryId) return c.html(<EditEntryPage page={pageInfo(c)} plan={detail.plan} exercises={detail.exercises} state={state} action={c.req.path} kind={kind} />, 422);
-  return c.html(
-    <RehabPage page={{ ...pageInfo(c), path: back }} {...open} now={now}
-      annotation={kind === "annotation" ? state : blankAnnotation(detail, now)} exercise={kind === "exercise" ? state : blankExercise} />, 422);
+  const reply = replyFrom(values);
+  const exercise = detail.exercises.find((x) => x.id === result.value.exerciseId) ?? null;
+  await addNote(c.env.DB, detail.plan.id, { week: currentWeek(detail.plan, now), body: result.value.body, exercise, change: "" }, now, reply);
+  return c.redirect(`${back}?saved=${reply ? "reply" : "note"}#saved`, 303);
+});
+ptRoutes.on(["GET", "POST"], "/rehab/:id/annotations/:entry", async (c) => {
+  const now = await currentTime(c);
+  const found = await editable(c, now);
+  if (found.refused) return found.refused;
+  const { detail, back } = found;
+  const note = detail.annotations.find((a) => a.id === c.req.param("entry"));
+  if (!note) return c.notFound();
+  const show = (state: FormState, status: 200 | 422) => c.html(<NotePage page={pageInfo(c)} detail={detail} note={note} state={state} />, status);
+  if (c.req.method === "GET") return show({ values: { exerciseId: note.exerciseId ?? "", body: note.body }, errors: {} }, 200);
+  const values = await readForm(c);
+  const result = validateAnnotation(values, ids(detail), !note.change);
+  if (!result.ok) return show({ values, errors: result.errors }, 422);
+  const exercise = detail.exercises.find((x) => x.id === result.value.exerciseId) ?? null;
+  // A note that reports a change stays with the exercise it changed, under the name it had then.
+  await editNote(c.env.DB, detail.plan.id, note.id, { week: note.week, body: result.value.body, exercise: exercise && exercise.id === note.exerciseId && note.exerciseName ? { ...exercise, name: note.exerciseName } : exercise }, now);
+  return c.redirect(`${back}?saved=note#saved`, 303);
+});
+ptRoutes.post("/rehab/:id/annotations/:entry/remove", async (c) => {
+  const now = await currentTime(c);
+  const found = await editable(c, now);
+  if (found.refused) return found.refused;
+  const { detail, back } = found;
+  const note = detail.annotations.find((a) => a.id === c.req.param("entry"));
+  if (!note) return c.notFound();
+  await removeNote(c.env.DB, detail.plan.id, note.id, now);
+  return c.redirect(`${back}?saved=removed#saved`, 303);
+});
+
+ptRoutes.post("/rehab/:id/exercises", async (c) => {
+  const now = await currentTime(c);
+  const found = await editable(c, now);
+  if (found.refused) return found.refused;
+  const { open, detail, back } = found;
+  const values = await readForm(c);
+  const result = validateExercise(values);
+  if (!result.ok) {
+    return c.html(<RehabPage page={{ ...pageInfo(c), path: back }} {...open} now={now} note={blank} exercise={{ values, errors: result.errors }} saved={undefined} showAll={false} />, 422);
+  }
+  await addExercise(c.env.DB, detail.plan.id, result.value, isUnderWay(detail) ? currentWeek(detail.plan, now) : null, now);
+  return c.redirect(`${back}?saved=exercise-added#add-exercise`, 303);
+});
+ptRoutes.on(["GET", "POST"], "/rehab/:id/exercises/:entry", async (c) => {
+  const now = await currentTime(c);
+  const found = await editable(c, now);
+  if (found.refused) return found.refused;
+  const { detail, back } = found;
+  const exercise = detail.exercises.find((x) => x.id === c.req.param("entry"));
+  if (!exercise) return c.notFound();
+  const current = exerciseValues(exercise);
+  const was = JSON.stringify(current);
+  const show = (state: FormState, status: 200 | 409 | 422) => c.html(<ExercisePage page={pageInfo(c)} detail={detail} exercise={exercise} now={now} was={status === 422 ? state.values.was : was} state={state} />, status);
+  if (c.req.method === "GET") {
+    return show({ values: current, errors: {} }, 200);
+  }
+  const values = await readForm(c);
+  const result = validateExercise(values);
+  if (!result.ok) return show({ values, errors: result.errors }, 422);
+  if (isStale(values.was, current, exerciseValues(result.value))) return show({ values: { ...current, why: values.why }, errors: { status: STALE } }, 409);
+  const reply = replyFrom(values);
+  await changeExercise(c.env.DB, detail.plan.id, exercise, result.value, currentWeek(detail.plan, now), now, reply);
+  return c.redirect(`${back}?saved=${reply ? "reply" : "exercise"}#saved`, 303);
 });

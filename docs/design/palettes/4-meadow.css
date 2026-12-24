@@ -1,0 +1,19 @@
+/* Meadow: Pale sage, forest green, apricot. Outdoorsy and light. */
+:root {
+  --ground: #eff4e8;
+  --paper: #fdfef9;
+  --ink: #23351f;
+  --quiet: #52644c;
+  --deep: #2f5230;
+  --on-deep: #ffffff;
+  --accent: #f6ad62;
+  --on-accent: #2c1a05;
+  --accent-wash: #fdebd4;
+  --line: #cfdbc2;
+  --control: #6c7d63;
+  --link: #2f6436;
+  --pt: #6d3f73;
+  --pt-wash: #f6eff7;
+  --alert: #a12c1d;
+  --notice: #fff0c7;
+}

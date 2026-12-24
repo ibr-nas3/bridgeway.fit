@@ -8,13 +8,14 @@ const ORIGIN = "https://bridgeway.test";
 const get = (path: string, cookie?: string, e = env) => app.request(ORIGIN + path, { headers: cookie ? { Cookie: `${SELECTION_COOKIE}=${cookie}` } : {} }, e);
 const post = (path: string, form: Record<string, string>, e = env, origin = ORIGIN) =>
   app.request(ORIGIN + path, { method: "POST", body: new URLSearchParams(form), headers: { Origin: origin, "Content-Type": "application/x-www-form-urlencoded" } }, e);
-const text = async (r: Response | Promise<Response>) => (await (await r).text()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+const text = async (r: Response | Promise<Response>) => (await (await r).text()).replace(/<[^>]+>/g, " ").replaceAll("&#39;", "'").replace(/\s+/g, " ");
 const count = async (table: string) => (await env.DB.prepare(`SELECT COUNT(*) n FROM ${table}`).first<{ n: number }>())!.n;
 const newPlan = { name: "Hip block", suits: "Runners", cadence: "monthly", sessions: "4", minutes: "60", price: "200", joiningFee: "10" };
 
 describe("pages", () => {
   const paths = ["/", "/plans", "/plans/example-pt/example-monthly", "/your-plan", "/for-pts", "/about", "/faq", "/contact", "/terms", "/privacy", "/cancellation-and-refunds",
-    "/pt", "/pt/plans", "/pt/plans/new", "/pt/rehab", "/pt/rehab/new", "/pt/rehab/example-a", "/pt/rehab/example-a/edit", "/pt/rehab/example-a/annotations/example-a-a1", "/client/example-a", "/client/example-a/check-in/questionnaire"];
+    "/pt", "/pt/plans", "/pt/plans/new", "/pt/rehab", "/pt/rehab/new", "/pt/rehab/example-a", "/pt/rehab/example-a/edit", "/pt/rehab?show=archived", "/pt/rehab?q=knee", "/pt/rehab/example-b", "/pt/rehab/example-c", "/pt/rehab/example-d", "/pt/rehab/example-a/preview", "/pt/rehab/example-a/annotations/example-a-a1", "/pt/rehab/example-a/exercises/example-a-x0",
+    "/client/example-a", "/client/example-b", "/client/example-c", "/client/example-d", "/client/example-a/check-in/questionnaire", "/client/example-a/check-in/flare_up", "/for-clients"];
   it.each(paths)("%s renders safely", async (path) => {
     const r = await get(path);
     expect(r.status).toBe(200);
@@ -62,8 +63,13 @@ describe("client plans", () => {
   });
   it("gives plans with the same name separate addresses", async () => {
     await post("/pt/plans/new", newPlan);
-    await post("/pt/plans/new", newPlan);
+    await post("/pt/plans/new", { ...newPlan, price: "220" });
     expect((await get("/plans/example-pt/hip-block-2")).status).toBe(200);
+  });
+  it("keeps a plan once when its form is sent twice", async () => {
+    await post("/pt/plans/new", newPlan);
+    await post("/pt/plans/new", newPlan);
+    expect((await get("/plans/example-pt/hip-block-2")).status).toBe(404);
   });
   it("saves nothing from an invalid form and escapes what was typed", async () => {
     const before = await count("client_plans");
@@ -73,7 +79,10 @@ describe("client plans", () => {
     expect(await count("client_plans")).toBe(before);
   });
   it("shows an error for a quantity outside the plan's limits", async () => {
-    expect((await get("/plans/example-pt/example-pay-as-you-go?quantity=11")).status).toBe(422);
+    const over = await get("/plans/example-pt/example-pay-as-you-go?quantity=11");
+    expect(over.status).toBe(422);
+    expect(await over.text()).toContain('value="11"');
+    expect(await text(get("/plans/example-pt/example-monthly?quantity=2"))).toContain("no longer comes in that amount");
     expect(await text(get("/plans/example-pt/example-pay-as-you-go?quantity=3"))).toContain("£150");
   });
 });
@@ -87,7 +96,8 @@ describe("your plan", () => {
     for (const flag of ["HttpOnly", "Secure", "SameSite=Lax"]) expect(cookie).toContain(flag);
     const page = await text(get("/your-plan", "example-pt.example-pay-as-you-go.3"));
     expect(page).toContain("£150");
-    expect(page).toContain("Online sign-up is opening soon");
+    expect(page).toContain("Sign-up is not open yet");
+    expect(page).toContain("Nothing has been bought or booked");
   });
   it.each(["example-pt.example-monthly.2", "example-pt.example-pay-as-you-go.11", "example-pt.unknown.1", "other.example-monthly.1", "garbage", "example-pt.example-monthly.1.99"])(
     "clears a tampered cookie: %s", async (cookie) => {
@@ -104,37 +114,269 @@ describe("your plan", () => {
   });
 });
 
+const full = { pain: "2", effort: "5", completion: "100", fatigue: "3", confidence: "7" };
+const first = <T,>(sql: string, ...values: unknown[]) => env.DB.prepare(sql).bind(...values).first<T>();
+const todayRow = async (label: string) => (await text(get("/pt"))).split(`${label} `)[1]!.slice(0, 160);
+/** The hidden ids a PT's page would send back with a reply. */
+const onScreen = async (path: string) => [...(await (await get(path)).text()).matchAll(/name="open" value="([^"]+)"/g)].map((m) => m[1]!);
+const reply = async (path: string, form: Record<string, string>, open: string[]) => {
+  const body = new URLSearchParams({ ...form, save: "reply" });
+  for (const id of new Set(open)) body.append("open", id);
+  return app.request(ORIGIN + path, { method: "POST", body, headers: { Origin: ORIGIN, "Content-Type": "application/x-www-form-urlencoded" } }, env);
+};
+const settle = () => env.DB.prepare("UPDATE check_ins SET looked_at = '2020-01-01T00:00:00.000Z'").run();
+
 describe("rehab work", () => {
-  it("adds and edits an annotation without counting the edit as new activity", async () => {
-    await post("/pt/rehab/example-a/annotations", { week: "5", kind: "pain_cap", exerciseId: "", body: "Stay at 3 or below" });
+  it("adds and edits a note without counting the edit as new activity", async () => {
+    await post("/pt/rehab/example-a/annotations", { exerciseId: "", body: "Stay at 3 or below" });
     expect(await text(get("/client/example-a"))).toContain("Stay at 3 or below");
-    const before = await env.DB.prepare("SELECT logged_at FROM weekly_annotations WHERE id = 'example-a-a0'").first();
-    await post("/pt/rehab/example-a/annotations/example-a-a0", { week: "1", kind: "general", exerciseId: "", body: "Changed" });
-    expect(await env.DB.prepare("SELECT logged_at FROM weekly_annotations WHERE id = 'example-a-a0'").first()).toEqual(before);
+    const before = await first("SELECT logged_at FROM weekly_annotations WHERE id = 'example-a-a0'");
+    await post("/pt/rehab/example-a/annotations/example-a-a0", { exerciseId: "", body: "Reworded" });
+    expect(await first("SELECT logged_at FROM weekly_annotations WHERE id = 'example-a-a0'")).toEqual(before);
     expect(await text(get("/pt/rehab/example-a"))).toContain("Edited");
   });
-  it("rejects a bad annotation, or one for another plan's exercise", async () => {
+  it("lets a PT take a note back", async () => {
+    await post("/pt/rehab/example-a/annotations", { exerciseId: "", body: "Meant for someone else" });
+    const { id } = (await first<{ id: string }>("SELECT id FROM weekly_annotations WHERE body = 'Meant for someone else'"))!;
+    expect((await post(`/pt/rehab/example-a/annotations/${id}/remove`, {})).status).toBe(303);
+    for (const path of ["/client/example-a", "/pt/rehab/example-a"]) expect(await text(get(path))).not.toContain("Meant for someone else");
+  });
+  it("shows the client the newest note first", async () => {
+    await post("/pt/rehab/example-a/annotations", { exerciseId: "", body: "Written before" });
+    await new Promise((done) => setTimeout(done, 5));
+    await post("/pt/rehab/example-a/annotations", { exerciseId: "", body: "Urgent today" });
+    expect(await count("weekly_annotations WHERE body = 'Urgent today' AND week_number = 5")).toBe(1);
+    const page = await text(get("/client/example-a"));
+    expect(page.indexOf("Urgent today")).toBeGreaterThan(-1);
+    expect(page.indexOf("Urgent today")).toBeLessThan(page.indexOf("Written before"));
+  });
+  it("rejects a bad note, or one for another plan's exercise", async () => {
     const before = await count("weekly_annotations");
-    expect((await post("/pt/rehab/example-a/annotations", { week: "1", kind: "swap", exerciseId: "example-b-x0", body: "x" })).status).toBe(422);
-    expect((await post("/pt/rehab/example-a/annotations/example-b-a0", { week: "1", kind: "swap", exerciseId: "", body: "x" })).status).toBe(404);
+    const bad = await post("/pt/rehab/example-a/annotations", { exerciseId: "example-b-x0", body: "x" });
+    expect(bad.status).toBe(422);
+    expect(await bad.text()).toContain("<title>Error: ");
+    expect((await post("/pt/rehab/example-a/annotations/example-b-a0", { exerciseId: "", body: "x" })).status).toBe(404);
     expect(await count("weekly_annotations")).toBe(before);
   });
-  it("records check-ins, flags pain over the cap, and offers only the PT's chosen methods", async () => {
-    expect((await post("/client/example-a/check-in/questionnaire", { pain: "9", effort: "5", completion: "25", fatigue: "5", confidence: "5" })).status).toBe(303);
+  it("records check-ins, marks pain over the cap, and offers only the PT's chosen methods", async () => {
+    expect((await post("/client/example-a/check-in/questionnaire", { ...full, pain: "9", completion: "25" })).status).toBe(303);
     const page = await text(get("/pt/rehab/example-a"));
-    expect(page).toContain("Pain above the cap of 4");
-    expect(page).toContain("Less than half completed");
+    expect(page).toContain("Marked: Pain 9, above 4. Did less than half");
     expect((await post("/client/example-a/check-in/questionnaire", { pain: "12" })).status).toBe(422);
     expect((await get("/client/example-b/check-in/pulse")).status).toBe(404);
   });
+  it.each([
+    ["pulse", { pain: "more", effort: "right", ready: "yes" }, "More pain than last time"],
+    ["pulse", { pain: "same", effort: "right", ready: "no" }, "Not ready for the next session"],
+    ["symptoms", { tags: "swelling" }, "Swelling"],
+    ["symptoms", { tags: "sharp_pain" }, "Sharp pain"],
+    ["symptoms", { tags: "pins_needles" }, "Pins and needles"],
+    ["flare_up", { pain: "2" }, "Flare-up, pain 2"],
+    ["pulse", { pain: "same", effort: "right", ready: "yes", note: "Can I swim?" }, "Left a note"],
+  ])("puts a %s check-in in front of the PT: %o", async (method, answers, expected) => {
+    await settle();
+    expect(await todayRow("Example client A")).toContain("Up to date");
+    expect((await post(`/client/example-a/check-in/${method}`, answers as Record<string, string>)).status).toBe(303);
+    expect(await todayRow("Example client A")).toContain(expected);
+  });
+  it("does not mark milder answers or symptoms", async () => {
+    await settle();
+    expect((await post("/client/example-a/check-in/pulse", { pain: "same", effort: "hard", ready: "unsure" })).status).toBe(303);
+    for (const tags of ["none", "stiffness", "soreness", "tired"]) expect((await post("/client/example-a/check-in/symptoms", { tags })).status).toBe(303);
+    expect(await todayRow("Example client A")).toContain("Up to date");
+  });
+  it("keeps the same answers again when they are news", async () => {
+    await settle();
+    const flare = () => post("/client/example-a/check-in/flare_up", { pain: "8" });
+    await flare();
+    await reply("/pt/rehab/example-a/looked", {}, await onScreen("/pt/rehab/example-a"));
+    await flare();
+    expect(await todayRow("Example client A")).toContain("Flare-up, pain 8");
+    const before = await count("check_ins");
+    await post("/client/example-a/check-in/pulse", { pain: "less", effort: "easy", ready: "yes" });
+    await flare();
+    expect(await count("check_ins")).toBe(before + 2);
+    expect(await text(get("/client/example-a?sent=1"))).toMatch(/Sent to your PT Flare-up, today/);
+  });
+  it("counts a check-in once when it is sent twice", async () => {
+    const before = await count("check_ins");
+    for (const _ of [1, 2]) await post("/client/example-a/check-in/flare_up", { pain: "7" });
+    expect(await count("check_ins")).toBe(before + 1);
+    await post("/client/example-a/check-in/flare_up", { pain: "8" });
+    expect(await count("check_ins")).toBe(before + 2);
+  });
+});
+
+describe("replies", () => {
+  const note = { exerciseId: "", body: "Thanks for telling me" };
+  const page = "/pt/rehab/example-a";
+  it("keeps a check-in waiting when the PT saves a note but does not reply to it", async () => {
+    await settle();
+    await post("/client/example-a/check-in/flare_up", { pain: "7" });
+    await post(`${page}/annotations`, { ...note, save: "only" });
+    expect(await todayRow("Example client A")).toContain("Flare-up, pain 7");
+    expect(await text(get("/client/example-a"))).toContain("Your PT hasn't looked at this yet");
+  });
+  it("clears it with a reply, and tells the client", async () => {
+    await settle();
+    await post("/client/example-a/check-in/flare_up", { pain: "7" });
+    expect((await reply(`${page}/annotations`, note, await onScreen(page))).status).toBe(303);
+    expect(await todayRow("Example client A")).toContain("Up to date");
+    expect(await text(get("/client/example-a"))).toContain("Your PT replied to this on");
+  });
+  it("leaves a check-in waiting if it arrived after the PT opened the page", async () => {
+    await settle();
+    await post("/client/example-a/check-in/flare_up", { pain: "7" });
+    const seen = await onScreen(page);
+    await post("/client/example-a/check-in/symptoms", { tags: "sharp_pain" });
+    await reply(`${page}/annotations`, note, seen);
+    expect(await todayRow("Example client A")).toContain("Sharp pain");
+  });
+  it("can be marked as looked at without a note, and never touches another client's", async () => {
+    await settle();
+    for (const id of ["a", "b"]) await post(`/client/example-${id}/check-in/flare_up`, { pain: "7" });
+    const both = [...await onScreen(page), ...await onScreen("/pt/rehab/example-b")];
+    expect((await reply(`${page}/looked`, {}, both)).status).toBe(303);
+    expect(await todayRow("Example client A")).toContain("Up to date");
+    expect(await text(get("/client/example-a"))).toContain("Your PT looked at this on");
+    expect(await todayRow("Example client B")).toContain("Flare-up, pain 7");
+  });
+  it("stops saying the PT replied once that note is removed", async () => {
+    await settle();
+    await post("/client/example-a/check-in/flare_up", { pain: "7" });
+    await reply(`${page}/annotations`, note, await onScreen(page));
+    const { id } = (await first<{ id: string }>("SELECT id FROM weekly_annotations WHERE body = ?", note.body))!;
+    await post(`${page}/annotations/${id}/remove`, {});
+    const [newest] = (await text(get("/client/example-a"))).split("What you've sent")[1]!.split("Quick check-in");
+    expect(newest).toContain("Your PT looked at this on");
+  });
+  it("answers only what the PT ticks when several are waiting", async () => {
+    await settle();
+    await post("/client/example-a/check-in/flare_up", { pain: "7" });
+    await post("/client/example-a/check-in/pulse", { pain: "same", effort: "right", ready: "yes", note: "Can I do Saturday?" });
+    const [flare] = (await env.DB.prepare("SELECT id FROM check_ins WHERE rehab_plan_id = 'example-a' AND looked_at IS NULL AND method = 'flare_up'").all<{ id: string }>()).results;
+    await post(`${page}/annotations`, { ...note, answers: flare!.id });
+    expect(await todayRow("Example client A")).toContain("Left a note");
+    await post(`${page}/annotations`, { ...note, body: "Unrelated" });
+    expect(await todayRow("Example client A")).toContain("Left a note");
+  });
+  it("tells a client who refreshes their receipt what has happened since", async () => {
+    await settle();
+    await post("/client/example-a/check-in/flare_up", { pain: "7" });
+    await reply(`${page}/annotations`, note, await onScreen(page));
+    const receipt = (await text(get("/client/example-a?sent=1"))).split("Knee strength")[0]!;
+    expect(receipt).toContain("Your PT has replied");
+    expect(receipt).toContain(note.body);
+    expect(receipt).not.toContain("when they next open Bridgeway");
+  });
+  it("shows everything a reply from the exercise page would clear, and clears nothing else", async () => {
+    await settle();
+    await post("/client/example-a/check-in/pulse", { pain: "same", effort: "right", ready: "yes" });
+    await post("/client/example-a/check-in/pulse", { pain: "less", effort: "right", ready: "yes", note: "I cannot feel my foot" });
+    const html = await (await get(`${page}/exercises/example-a-x0`)).text();
+    expect(html).toContain("I cannot feel my foot");
+    expect(html).not.toContain('name="shown"');
+  });
+  it("will not archive over something the PT has not seen", async () => {
+    await settle();
+    await post("/client/example-a/check-in/flare_up", { pain: "9" });
+    const r = await post(`${page}/archive`, { confirm: "yes" });
+    expect(r.status).toBe(409);
+    expect(await count("rehab_plans WHERE id = 'example-a' AND archived_at IS NULL")).toBe(1);
+    const [open] = await onScreen(page);
+    expect((await post(`${page}/archive`, { confirm: "yes", open: open! })).status).toBe(303);
+    expect(await text(get("/client/example-a"))).toContain("before this plan closed");
+  });
+  it("gives the client a receipt that promises nothing about when it is read", async () => {
+    const r = await post("/client/example-a/check-in/flare_up", { pain: "7", note: "On the stairs" });
+    expect(r.headers.get("Location")).toBe("/client/example-a?sent=1");
+    const receipt = await text(get("/client/example-a?sent=1"));
+    for (const s of ["Sent to your PT", "7 out of 10", "On the stairs", "when they next open Bridgeway", "Call 999"]) expect(receipt).toContain(s);
+  });
+  it.each(["questionnaire", "pulse", "symptoms", "flare_up"])("gives the same urgent-help words on the %s page", async (method) => {
+    expect(await text(get(`/client/example-a/check-in/${method}`))).toContain("Call 999 in an emergency, or use NHS 111 for urgent medical help.");
+  });
+});
+
+describe("changing a plan", () => {
+  const x = (more: Record<string, string>) => ({ name: "Step-ups", sets: "2", reps: "8", tempo: "", how: "", status: "active", why: "", ...more });
+  const path = "/pt/rehab/example-a/exercises/example-a-x0";
+  it("tells the client what changed and why", async () => {
+    const was = (await first<{ sets: number; reps: string }>("SELECT sets, reps FROM rehab_exercises WHERE id = 'example-a-x0'"))!;
+    expect((await post(path, x({ sets: "7", reps: "11", why: "To ease off" }))).status).toBe(303);
+    const client = await text(get("/client/example-a"));
+    expect(client).toContain("7 sets of 11");
+    expect(client).toContain(`Was ${was.sets} sets of ${was.reps}, now 7 sets of 11.`);
+    expect(client).toContain("To ease off");
+  });
+  it("shows a paused exercise as paused, and drops one taken out after a week", async () => {
+    await post(path, x({ status: "paused" }));
+    expect(await text(get("/client/example-a"))).toContain("Paused by your PT");
+    await post(path, x({ status: "removed" }));
+    expect(await text(get("/client/example-a"))).toContain("Taken out by your PT");
+    await env.DB.prepare("UPDATE rehab_exercises SET changed_at = ? WHERE id = 'example-a-x0'").bind(new Date(Date.now() - 8 * 86_400_000).toISOString()).run();
+    expect(await text(get("/client/example-a"))).not.toContain("Taken out by your PT");
+    await post(path, x({}));
+    expect(await text(get("/client/example-a"))).toContain("Back on your plan.");
+  });
+  it("tells the client each time when an exercise or limit goes back and forth", async () => {
+    for (const status of ["paused", "active", "paused"]) await post(path, x({ status }));
+    const { change } = (await first<{ change: string }>("SELECT change FROM weekly_annotations WHERE exercise_id = 'example-a-x0' ORDER BY logged_at DESC, rowid DESC LIMIT 1"))!;
+    expect(change).toContain("Paused for now.");
+  });
+  it("will not let an old tab undo a newer change", async () => {
+    const was = (await (await get(path)).text()).match(/name="was" value="([^"]+)"/)![1]!.replaceAll("&quot;", '"');
+    const mine = JSON.parse(was) as Record<string, string>;
+    expect((await post(path, { ...mine, status: "paused", was })).status).toBe(303);
+    expect((await post(path, { ...mine, status: "paused", was })).status).toBe(303); // the same tap twice
+    const late = await post(path, { ...mine, reps: "99", was });
+    expect(late.status).toBe(409);
+    expect(await text(late)).toContain("nothing was saved");
+    expect(await first("SELECT status FROM rehab_exercises WHERE id = 'example-a-x0'")).toEqual({ status: "paused" });
+  });
+  it("tells the client about an added exercise, but not while the plan is being set up", async () => {
+    const step = { name: "Wall sit", sets: "2", reps: "20 seconds", tempo: "", how: "" };
+    for (const _ of [1, 2]) await post("/pt/rehab/example-a/exercises", step);
+    expect(await count("weekly_annotations WHERE change = 'Added to your plan: 2 sets of 20 seconds.'")).toBe(1);
+    const r = await post("/pt/rehab/new", { clientLabel: "New", title: "Hip", goal: "Walk", startDate: new Date().toISOString().slice(0, 10), sessionsPerWeek: "2", painCap: "3", checkInEveryDays: "7" });
+    await post(`${r.headers.get("Location")!.split("?")[0]}/exercises`, step);
+    expect(await count("weekly_annotations WHERE change LIKE 'Added%'")).toBe(1);
+  });
+  it("shows the client when a note was edited", async () => {
+    await post("/pt/rehab/example-a/annotations/example-a-a0", { exerciseId: "", body: "Carry on as normal" });
+    expect(await text(get("/client/example-a"))).toMatch(/Carry on as normal Edited \d/);
+  });
+  it("adds no note when nothing a client does has changed", async () => {
+    const before = await count("weekly_annotations");
+    const now = (await first<Record<string, string>>("SELECT name, CAST(sets AS TEXT) sets, reps, tempo, how, status FROM rehab_exercises WHERE id = 'example-a-x0'"))!;
+    await post(path, { ...now, how: "Hold the rail", why: "" });
+    expect(await count("weekly_annotations")).toBe(before);
+    expect(await text(get("/client/example-a"))).toContain("Hold the rail");
+  });
+  it("tells the client about a new pain limit but judges old check-ins by the old one", async () => {
+    await settle();
+    await post("/client/example-a/check-in/questionnaire", { ...full, pain: "6" });
+    const p = (await first<Record<string, string>>("SELECT client_label clientLabel, title, goal, CAST(sessions_per_week AS TEXT) sessionsPerWeek, CAST(check_in_every_days AS TEXT) checkInEveryDays FROM rehab_plans WHERE id = 'example-a'"))!;
+    expect((await post("/pt/rehab/example-a/edit", { ...p, painCap: "8", why: "", aboveCap: "Stop and rest" })).status).toBe(303);
+    const client = await text(get("/client/example-a"));
+    expect(client).toContain("Your pain limit was 4, now 8 out of 10.");
+    expect(client).toContain("Stop and rest");
+    expect(await todayRow("Example client A")).toContain("Pain 6, above 4");
+  });
   it("creates a rehab plan, then makes it read-only once archived", async () => {
-    const r = await post("/pt/rehab/new", { clientLabel: "C9", title: "Back care", goal: "Garden for an hour", startDate: "2026-06-01", sessionsPerWeek: "2", painCap: "3", checkInEveryDays: "7" });
-    const path = r.headers.get("Location")!;
+    const r = await post("/pt/rehab/new", { clientLabel: "C9", title: "Back care", goal: "Garden for an hour", startDate: new Date().toISOString().slice(0, 10), sessionsPerWeek: "2", painCap: "3", checkInEveryDays: "7" });
+    const path = r.headers.get("Location")!.split("?")[0]!;
+    expect(await text(get(path))).toContain("Get this plan ready");
     expect((await post(`${path}/exercises`, { name: "Bridge", sets: "2", reps: "8", tempo: "" })).status).toBe(303);
     expect((await post(`${path}/archive`, {})).status).toBe(422);
     expect((await post(`${path}/archive`, { confirm: "yes" })).status).toBe(303);
-    expect((await post(`${path}/annotations`, { week: "1", kind: "general", body: "x" })).status).toBe(409);
+    expect((await post(`${path}/annotations`, { body: "x" })).status).toBe(409);
     expect((await get(path)).status).toBe(200);
+    expect(await text(get("/pt/rehab?show=archived"))).toContain("C9");
+    const closed = await post(path.replace("/pt/rehab", "/client") + "/check-in/flare_up", { pain: "8", note: "It gave way" });
+    expect(closed.status).toBe(409);
+    const said = await text(closed);
+    for (const s of ["was not sent", "It gave way", "Call 999"]) expect(said).toContain(s);
   });
   it("after grace, holds new plans back but still takes check-ins", async () => {
     const old = new Date(Date.now() - 20 * 86_400_000).toISOString();
@@ -143,7 +385,7 @@ describe("rehab work", () => {
       env.DB.prepare("INSERT INTO check_ins (id, rehab_plan_id, method, answers, logged_at) VALUES (?, ?, 'pulse', '{}', ?)").bind(`cap-c${i}`, `cap-${i}`, old),
     ]).flat());
     expect((await get("/pt/rehab/new")).status).toBe(409);
-    const note = { week: "1", kind: "general", body: "x" };
+    const note = { body: "x" };
     expect((await post("/pt/rehab/example-b/annotations", note)).status).toBe(409); // not active
     expect((await post("/pt/rehab/cap-1/annotations", note)).status).toBe(303); // already active
     expect((await post("/client/example-b/check-in/flare_up", { pain: "5" })).status).toBe(303);
@@ -152,15 +394,35 @@ describe("rehab work", () => {
 
 describe("write protection", () => {
   const readOnly = { ...env, ALLOW_WRITES: "false" };
+  it("keeps the example clients as they were when seeded, however much later the preview is opened", async () => {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE client_plans SET created_at = '2030-01-01T09:00:00.000Z' WHERE is_example = 1"),
+      env.DB.prepare("UPDATE rehab_plans SET start_date = '2029-12-01' WHERE id = 'example-d'"),
+      env.DB.prepare("UPDATE check_ins SET logged_at = '2029-12-30T09:00:00.000Z' WHERE rehab_plan_id = 'example-d'"),
+    ]);
+    expect(await text(get("/pt", undefined, readOnly))).toMatch(/Example client D [^.]*week 5 (Left a note|Up to date)/);
+  });
   it("refuses every D1 write when read-only, but still lets a client choose a plan", async () => {
     const tables = ["client_plans", "rehab_plans", "rehab_exercises", "weekly_annotations", "check_ins"];
     const before = await Promise.all(tables.map(count));
-    for (const [path, form] of [["/pt/plans/new", newPlan], ["/pt/plans/pt_example_example-monthly/archive", {}], ["/pt/rehab/example-a/archive", { confirm: "yes" }], ["/client/example-a/check-in/flare_up", { pain: "5" }]] as const) {
+    for (const [path, form] of [["/pt/plans/new", newPlan], ["/pt/plans/pt_example_example-monthly/archive", {}], ["/pt/rehab/example-a/archive", { confirm: "yes" }], ["/pt/rehab/example-a/looked", {}], ["/pt/rehab/example-a/annotations", { body: "x" }], ["/pt/rehab/example-a/exercises/example-a-x0", {}], ["/client/example-a/other", {}]] as const) {
       expect((await post(path, form, readOnly)).status).toBe(403);
     }
     expect(await Promise.all(tables.map(count))).toEqual(before);
     expect(await count("client_plans WHERE archived_at IS NOT NULL")).toBe(0);
     expect((await post("/your-plan", { plan: "example-pt/example-monthly", quantity: "1" }, readOnly)).status).toBe(303);
+  });
+  it("answers an example check-in without storing it, and never echoes a note", async () => {
+    const before = await count("check_ins");
+    const r = await post("/client/example-a/check-in/flare_up", { pain: "8", note: "my private words" }, readOnly);
+    expect(r.status).toBe(200);
+    const page = await text(r);
+    for (const s of ["No PT has received this", "Flare-up, pain 8", "Call 999"]) expect(page).toContain(s);
+    expect(page).not.toContain("my private words");
+    expect((await post("/client/example-a/check-in/flare_up", { pain: "" }, readOnly)).status).toBe(422);
+    expect(await count("check_ins")).toBe(before);
+    expect(await text(get("/client/example-a?sent=1", undefined, readOnly))).not.toContain("Sent to your PT");
+    expect(await (await get("/client/example-a", undefined, readOnly)).text()).not.toContain("<textarea");
   });
   it("refuses forms posted from another site", async () => {
     expect((await post("/pt/plans/new", newPlan, env, "https://elsewhere.test")).status).toBe(403);
@@ -170,6 +432,7 @@ describe("write protection", () => {
 it("shows platform tiers and the estimate", async () => {
   const page = await text(get("/for-pts?seats=4&plans=105&billing=annual"));
   for (const s of ["£29", "£59", "£119", "£290", "£25 a month each", "£1,590"]) expect(page).toContain(s);
+  expect(await text(get("/for-pts?seats=1&plans=10"))).toContain("Solo PT Lowest cost");
 });
 
 it.each(["https://www.bridgeway.fit", "http://www.bridgeway.fit", "http://bridgeway.fit"])("sends %s to https on the main domain", async (from) => {

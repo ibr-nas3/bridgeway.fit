@@ -4,16 +4,19 @@ import { business } from "../config.ts";
 
 export interface PageInfo { origin: string; path: string; indexing: boolean; canWrite: boolean }
 
+const FOOTER = [["/for-pts", "Pricing for PTs"], ["/plans", "Client plans"], ["/your-plan", "Your chosen plan"], ["/about", "About"], ["/faq", "FAQ"], ["/contact", "Contact"],
+  ["/terms", "Terms"], ["/privacy", "Privacy"], ["/cancellation-and-refunds", "Cancellation and refunds"]] as const;
+
 interface LayoutProps {
   page: PageInfo; title: string; description: string; children?: Child;
   /** Workspace and client pages never belong in search results. */
-  isPrivate?: boolean; structuredData?: object; area?: "pt";
+  isPrivate?: boolean; structuredData?: object; /** The PT workspace and a client's own pages leave out the public menu. */ area?: "pt" | "home" | "client"; /** One centred column, for pages with one thing to do or read. */ narrow?: boolean; /** Said at the top of private pages when nothing is saved. */ preview?: Child;
 }
 
-const NAV = [["/plans", "Client plans"], ["/for-pts", "For PTs"], ["/about", "About"], ["/faq", "FAQ"], ["/contact", "Contact"]] as const;
-const PT_NAV = [["/pt", "Caseload"], ["/pt/plans", "Plan builder"], ["/pt/rehab", "Rehab plans"]] as const;
+const NAV = [["/for-clients", "For clients"], ["/for-pts", "For PTs"], ["/plans", "Client plans"], ["/contact", "Contact"]] as const;
+const PT_NAV = [["/pt", "Today"], ["/pt/rehab", "Rehab plans"], ["/pt/plans", "Plan builder"]] as const;
 
-export function Layout({ page, title, description, children, isPrivate, structuredData, area }: LayoutProps) {
+export function Layout({ page, title, description, children, isPrivate, structuredData, area, narrow, preview = "Example data. Look around: saving is switched off." }: LayoutProps) {
   const fullTitle = title === business.name ? title : `${title} | ${business.name}`;
   const url = page.origin + page.path;
   const current = (href: string, exact = false) => (page.path === href ? "page" : !exact && page.path.startsWith(`${href}/`) ? "true" : undefined);
@@ -35,57 +38,40 @@ export function Layout({ page, title, description, children, isPrivate, structur
           <meta property="og:description" content={description} />
           <meta property="og:url" content={url} />
           <meta property="og:image" content={`${page.origin}/og.png`} />
-          <meta property="og:image:alt" content="Bridgeway: rehab plans, adjusted week by week" />
+          <meta property="og:image:alt" content="Two people crossing a stone bridge at sunrise. Bridgeway: nobody should have to recover alone" />
           <meta name="twitter:card" content="summary_large_image" />
-          <meta name="theme-color" content="#123f45" />
+          <meta name="theme-color" content="#d5e8ee" />
           <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-          <link rel="preload" href="/fonts/hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin="" />
+          {["figtree", "newsreader"].map((font) => <link rel="preload" href={`/fonts/${font}.woff2`} as="font" type="font/woff2" crossorigin="" />)}
+          <link rel="stylesheet" href="/theme.css" />
           <link rel="stylesheet" href="/styles.css" />
           {structuredData && <script type="application/ld+json">{raw(JSON.stringify(structuredData).replaceAll("<", "\\u003c"))}</script>}
         </head>
-        <body>
+        <body class={area}>
           <a class="skip" href="#main">Skip to main content</a>
-          <header class="site-header">
-            <div class="wrap header-row">
-              <a class="brand" href="/">
-                <svg viewBox="0 0 44 24" width="44" height="24" aria-hidden="true"><path d="M1 5h42M5 5v17M22 5v17M39 5v17M5 20C8 9 19 9 22 20M22 20c3-11 14-11 17 0" /></svg>
-                {business.name}
-              </a>
-              <a class="your-plan" href="/your-plan" aria-current={current("/your-plan")}>Your plan</a>
-              <nav aria-label="Main">
-                <ul>{NAV.map(([href, label]) => <li><a href={href} aria-current={current(href)}>{label}</a></li>)}</ul>
-              </nav>
-            </div>
+          <header class="site-header wrap">
+            <a class="brand" href="/">
+              <svg viewBox="0 0 44 24" width="38" height="21" aria-hidden="true"><path d="M1 5h42M5 5v17M22 5v17M39 5v17M5 20C8 9 19 9 22 20M22 20c3-11 14-11 17 0" /></svg>
+              {business.name}
+            </a>
+            {area === "pt" && <nav class="pt-nav" aria-label="PT workspace">
+              <ul role="list">{PT_NAV.map(([href, label]) => <li><a href={href} aria-current={current(href, href === "/pt")}>{label}</a></li>)}</ul>
+            </nav>}
+            {area !== "client" && area !== "pt" && <nav class="main-nav" aria-label="Main">
+              <ul role="list">{NAV.map(([href, label]) => <li><a href={href} aria-current={current(href)}>{label}</a></li>)}</ul>
+            </nav>}
+            {area === "client" ? !page.canWrite && <a class="button small secondary" href="/for-clients">Leave the example</a>
+              : area === "pt" ? <a class="button small secondary" href="/">Leave workspace</a> : <a class="button small" href="/pt">Try the workspace</a>}
           </header>
-          {area === "pt" && (
-            <nav class="pt-nav" aria-label="PT workspace">
-              <ul class="wrap">{PT_NAV.map(([href, label]) => <li><a href={href} aria-current={current(href, href === "/pt")}>{label}</a></li>)}</ul>
-            </nav>
-          )}
-          <main id="main" class="wrap" tabindex={-1}>
-            {isPrivate && !page.canWrite && (
-              <p class="notice">This is a read-only preview with example data. Forms are switched off until accounts are added.</p>
-            )}
+          <main id="main" class={area === "home" ? undefined : narrow ? "wrap narrow" : "wrap"} tabindex={-1}>
+            {isPrivate && (!page.canWrite || page.path.endsWith("/preview")) && <p class="preview">{preview}</p>}
             {children}
           </main>
           <footer class="site-footer">
-            <div class="wrap footer-grid">
-              <div>
-                <p><strong>{business.name}</strong></p>
-                <p><a href={`mailto:${business.email}`}>{business.email}</a></p>
-                <Phone />
-              </div>
-              <div>
-                <p><strong>Contact hours</strong></p>
-                <Hours />
-              </div>
+            <div class="wrap">
+              <div><p class="brand">{business.name}</p><p>Rehab plans, adjusted week by week.</p></div>
               <nav aria-label="Footer">
-                <ul>
-                  <li><a href="/pt">PT workspace</a></li>
-                  <li><a href="/terms">Terms</a></li>
-                  <li><a href="/privacy">Privacy</a></li>
-                  <li><a href="/cancellation-and-refunds">Cancellation and refunds</a></li>
-                </ul>
+                <ul role="list">{FOOTER.map(([href, label]) => <li><a href={href}>{label}</a></li>)}</ul>
               </nav>
             </div>
           </footer>
@@ -96,9 +82,13 @@ export function Layout({ page, title, description, children, isPrivate, structur
 }
 
 export const Placeholder = ({ children }: { children?: Child }) => <span class="placeholder"><b>Placeholder</b> {children}</span>;
+export const Saved = ({ message }: { message: string | undefined }) => (message ? <p class="notice good" id="saved" role="status">{message}</p> : null);
 export const ExampleTag = () => <span class="tag">Example data</span>;
-export const Phone = () => (
+export const PhoneNumber = () => (
   <p>{business.phone.isPlaceholder ? <Placeholder>{business.phone.display}</Placeholder> : <a href={`tel:${business.phone.display.replaceAll(" ", "")}`}>{business.phone.display}</a>}</p>
+);
+export const EmailAddress = () => (
+  <p>{business.email.isPlaceholder ? <Placeholder>Email address to be added</Placeholder> : <a href={`mailto:${business.email.address}`}>{business.email.address}</a>}</p>
 );
 export const Hours = () => (
   <dl class="hours">{business.hours.map((h) => <div><dt>{h.label}</dt><dd>{h.display}</dd></div>)}</dl>

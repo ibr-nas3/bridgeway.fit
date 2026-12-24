@@ -1,0 +1,19 @@
+/* Original: The teal the site uses today, kept so you can go back. */
+:root {
+  --ground: #edf4f3;
+  --paper: #ffffff;
+  --ink: #17343a;
+  --quiet: #4a6368;
+  --deep: #123f45;
+  --on-deep: #ffffff;
+  --accent: #123f45;
+  --on-accent: #ffffff;
+  --accent-wash: #dcebea;
+  --line: #bfd1cf;
+  --control: #64807f;
+  --link: #0d5561;
+  --pt: #6d3f73;
+  --pt-wash: #f6eff7;
+  --alert: #9b2c1f;
+  --notice: #fff3cf;
+}

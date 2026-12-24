@@ -8,7 +8,6 @@ export interface LineItem {
   totalPence: number;
 }
 export interface Quote {
-  planKey: string;
   quantity: number;
   lineItems: LineItem[];
   firstPaymentPence: number;
@@ -17,11 +16,9 @@ export interface Quote {
   totalSessions: number;
   /** Excludes the joining fee. `isExact` is false when the figure is rounded to a penny. */
   perSession: { pence: number; isExact: boolean };
-  saving: { pence: number; comparedWith: string; period: "year" | "month" } | null;
+  saving: { pence: number; comparedWith: string; period: "year" | "month"; /** This plan has the higher joining fee, so the saving must say so. */ isBeforeFee: boolean } | null;
 }
 export type QuoteResult = { ok: true; quote: Quote } | { ok: false; error: "quantity" };
-
-export const planKey = (plan: ClientPlan) => `${plan.ptSlug}/${plan.slug}`;
 
 /**
  * The only place client prices are worked out. `siblings` are the same PT's
@@ -42,7 +39,6 @@ export function quotePlan(plan: ClientPlan, quantity: number, siblings: readonly
   return {
     ok: true,
     quote: {
-      planKey: planKey(plan),
       quantity,
       lineItems,
       firstPaymentPence: lineItems.reduce((sum, item) => sum + item.totalPence, 0),
@@ -61,8 +57,12 @@ function likeForLikeSaving(plan: ClientPlan, siblings: readonly ClientPlan[]): Q
   const best = siblings
     .filter((other) => other.ptId === plan.ptId && !other.archivedAt && other.sessionMinutes === plan.sessionMinutes)
     .filter((other) => (yearly ? other.cadence === "monthly" && other.sessionsPerUnit * 12 === plan.sessionsPerUnit : other.cadence === "payg"))
-    .map((other) => ({ name: other.name, cost: other.pricePence * (yearly ? 12 : plan.sessionsPerUnit) }))
+    .map((other) => ({ name: other.name, cost: other.pricePence * (yearly ? 12 : plan.sessionsPerUnit), fee: other.joiningFeePence }))
     .sort((a, b) => a.cost - b.cost)[0];
   if (!best || best.cost <= plan.pricePence) return null;
-  return { pence: best.cost - plan.pricePence, comparedWith: best.name, period: yearly ? "year" : "month" };
+  const pence = best.cost - plan.pricePence;
+  const extraFee = plan.joiningFeePence - best.fee;
+  // No claim at all if the joining fee swallows the first year's saving.
+  if (extraFee >= pence * (yearly ? 1 : 12)) return null;
+  return { pence, comparedWith: best.name, period: yearly ? "year" : "month", isBeforeFee: extraFee > 0 };
 }

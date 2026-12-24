@@ -19,23 +19,30 @@ describe("plan form", () => {
     expect(errors(validatePlan({ ...plan, joiningFee: "-49" }))).toEqual(["joiningFee"]);
     expect(errors(validatePlan({ ...plan, cadence: "weekly" }))).toEqual(["cadence"]);
     expect(errors(validatePlan({ ...plan, sessions: "0" }))).toEqual(["sessions"]);
-    expect(errors(validatePlan({ ...plan, name: "!!!" }))).toEqual(["name"]);
+    expect(errors(validatePlan({ ...plan, name: " " }))).toEqual(["name"]);
+    expect(validatePlan({ ...plan, name: "Ćwiczenia" }).ok).toBe(true);
     expect(errors(validatePlan({ ...plan, cadence: "payg", minQuantity: "5", maxQuantity: "2" }))).toEqual(["maxQuantity"]);
   });
 });
 
 describe("rehab forms", () => {
+  const now = new Date("2026-06-10T12:00:00Z");
   const rehab: Form = { clientLabel: "C1", title: "Ankle", goal: "Walk to work", startDate: "2026-06-01", sessionsPerWeek: "3", painCap: "0", checkInEveryDays: "7" };
-  it("always keeps the questionnaire and drops unknown methods", () => {
-    expect(validateRehabPlan({ ...rehab, methods: ["pulse", "email"] })).toMatchObject({ ok: true, value: { methods: ["questionnaire", "pulse"], painCap: 0 } });
-    expect(errors(validateRehabPlan({ ...rehab, startDate: "2026-02-30", painCap: "11" }))).toEqual(["painCap", "startDate"]);
+  it("always keeps the regular check-in and flare-up flag, and drops unknown methods", () => {
+    expect(validateRehabPlan({ ...rehab, methods: ["pulse", "email"] }, now)).toMatchObject({ ok: true, value: { methods: ["questionnaire", "pulse", "flare_up"], painCap: 0 } });
+    expect(errors(validateRehabPlan({ ...rehab, startDate: "2026-02-30", painCap: "11" }, now))).toEqual(["painCap", "startDate"]);
   });
   it("checks annotations", () => {
-    const good: Form = { week: "2", kind: "swap", exerciseId: "x1", body: "Use a band" };
+    const good: Form = { exerciseId: "x1", body: "Use a band" };
     expect(validateAnnotation(good, ["x1"]).ok).toBe(true);
     expect(validateAnnotation({ ...good, exerciseId: "" }, [])).toMatchObject({ ok: true, value: { exerciseId: null } });
-    expect(errors(validateAnnotation({ week: "0", kind: "other", exerciseId: "x9", body: " " }, ["x1"]))).toEqual(["body", "exerciseId", "kind", "week"]);
+    expect(errors(validateAnnotation({ exerciseId: "x9", body: " " }, ["x1"]))).toEqual(["body", "exerciseId"]);
     expect(errors(validateAnnotation({ ...good, body: "a".repeat(501) }, ["x1"]))).toEqual(["body"]);
+    expect(validateAnnotation({ ...good, body: "" }, ["x1"], false).ok).toBe(true);
+  });
+  it("counts a line break as one character, as the browser does", () => {
+    const body = "a\r\n".repeat(250);
+    expect(validateAnnotation({ exerciseId: "", body }, [])).toMatchObject({ ok: true });
   });
   it("checks each kind of check-in", () => {
     const full: Form = { pain: "0", effort: "1", completion: "75", fatigue: "10", confidence: "5" };

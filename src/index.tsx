@@ -2,12 +2,14 @@ import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { csrf } from "hono/csrf";
 import { secureHeaders } from "hono/secure-headers";
+import { trimTrailingSlash } from "hono/trailing-slash";
 import { business } from "./config.ts";
-import { LEGAL_PATHS, AboutPage, ContactPage, FaqPage, ForPtsPage, HomePage, LegalPage, MessagePage, NotFoundPage } from "./views/site.tsx";
-import { pageInfo, type AppEnv } from "./context.ts";
+import { LEGAL_PATHS, AboutPage, ContactPage, FaqPage, ForClientsPage, ForPtsPage, HomePage, LegalPage, MessagePage, NotFoundPage } from "./views/site.tsx";
+import { currentTime, pageInfo, type AppEnv } from "./context.ts";
 import { PlanPage, PlansPage, YourPlanPage } from "./views/plans.tsx";
 import { findActivePlan, listPlans, listPts } from "./db/plans.ts";
-import { getRehabDetail, listRehabPlans } from "./db/rehab.ts";
+import { getRehabDetail, listClients } from "./db/rehab.ts";
+import { clientRows } from "./views/clients.tsx";
 import { quotePlan } from "./domain/pricing.ts";
 import { decodeSelection, encodeSelection, SELECTION_COOKIE } from "./domain/selection.ts";
 import { ptRoutes } from "./routes/pt.tsx";
@@ -38,10 +40,12 @@ app.use(async (c, next) => {
   url.protocol = "https:";
   return c.redirect(url.toString(), 301);
 });
+app.use(trimTrailingSlash());
 app.use(csrf());
-// Choosing a plan only sets a cookie. Every other POST writes to D1. See docs/adr/0001.
+// Choosing a plan only sets a cookie, and an example check-in is answered without being stored.
+// Every other POST writes to D1. See docs/adr/0001.
 app.use(async (c, next) => {
-  if (c.req.method === "POST" && !c.req.path.startsWith("/your-plan") && c.env.ALLOW_WRITES !== "true") {
+  if (c.req.method === "POST" && !c.req.path.startsWith("/your-plan") && !/^\/client\/[^/]+\/check-in\/[^/]+$/.test(c.req.path) && c.env.ALLOW_WRITES !== "true") {
     return c.html(<MessagePage page={pageInfo(c)} title="This preview is read-only"><p>Nothing was saved. Changes are switched off until accounts are added.</p></MessagePage>, 403);
   }
   return next();
@@ -49,10 +53,12 @@ app.use(async (c, next) => {
 
 app.get("/", async (c) => {
   const pt = (await listPts(c.env.DB)).find((p) => p.isExample);
-  const [plans, rehab] = pt ? await Promise.all([listPlans(c.env.DB, pt.id), listRehabPlans(c.env.DB, pt.id)]) : [[], []];
-  const first = rehab.find((r) => r.isExample && !r.archivedAt);
-  const example = first ? await getRehabDetail(c.env.DB, first.id) : null;
-  return c.html(<HomePage page={pageInfo(c)} plans={plans.filter((p) => !p.archivedAt)} example={example} />);
+  const now = await currentTime(c);
+  const rows = pt ? clientRows((await listClients(c.env.DB, pt.id, now)).filter((r) => r.plan.isExample && !r.plan.archivedAt), now) : [];
+  // Prefer a client with a settled story to tell over one that needs a look.
+  const first = rows.find((r) => r.status.kind === "ok" && r.scores.length > 1) ?? rows[0];
+  const example = first ? await getRehabDetail(c.env.DB, first.plan.id) : null;
+  return c.html(<HomePage page={pageInfo(c)} rows={rows} example={example} now={now} />);
 });
 
 app.get("/plans", async (c) => {
@@ -69,7 +75,7 @@ app.get("/plans/:pt/:plan", async (c) => {
   const result = quotePlan(found.plan, wanted, found.siblings);
   const shown = result.ok ? result : quotePlan(found.plan, found.plan.minQuantity, found.siblings);
   if (!shown.ok) throw new Error("A plan's own minimum quantity must be valid");
-  return c.html(<PlanPage page={pageInfo(c)} plan={found.plan} quote={shown.quote} quantityError={!result.ok} />, result.ok ? 200 : 422);
+  return c.html(<PlanPage page={pageInfo(c)} plan={found.plan} quote={shown.quote} asked={result.ok ? null : (asked ?? "")} />, result.ok ? 200 : 422);
 });
 
 app.get("/your-plan", async (c) => {
@@ -117,6 +123,7 @@ app.get("/for-pts", (c) => {
   const error = seats.ok && plans.ok ? null : "Enter 1 to 100 seats and 0 to 1,000 active rehab plans.";
   return c.html(<ForPtsPage page={pageInfo(c)} estimate={{ seats: seats.n, activePlans: plans.n, cadence: c.req.query("billing") === "annual" ? "annual" : "monthly", error }} />);
 });
+app.get("/for-clients", (c) => c.html(<ForClientsPage page={pageInfo(c)} />));
 app.get("/about", (c) => c.html(<AboutPage page={pageInfo(c)} />));
 app.get("/faq", (c) => c.html(<FaqPage page={pageInfo(c)} />));
 app.get("/contact", (c) => c.html(<ContactPage page={pageInfo(c)} />));
@@ -127,7 +134,7 @@ app.get("/robots.txt", (c) => c.text(`User-agent: *\nAllow: /\nSitemap: ${pageIn
 app.get("/sitemap.xml", async (c) => {
   const pts = await listPts(c.env.DB);
   const plans = (await Promise.all(pts.map((pt) => listPlans(c.env.DB, pt.id)))).flat().filter((p) => !p.archivedAt);
-  const paths = ["/", "/plans", ...plans.map((p) => `/plans/${p.ptSlug}/${p.slug}`), "/for-pts", "/about", "/faq", "/contact", ...LEGAL_PATHS];
+  const paths = ["/", "/plans", ...plans.map((p) => `/plans/${p.ptSlug}/${p.slug}`), "/for-clients", "/for-pts", "/about", "/faq", "/contact", ...LEGAL_PATHS];
   const { origin } = pageInfo(c);
   return c.body(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${paths.map((p) => `<url><loc>${origin}${p}</loc></url>`).join("\n")}\n</urlset>\n`, 200, { "Content-Type": "application/xml; charset=utf-8" });
 });
