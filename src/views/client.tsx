@@ -1,5 +1,5 @@
 import { formatTime, shortDate, ukDay, weekOf } from "../domain/dates.ts";
-import { needsLook, nextDue, reviewReasons } from "../domain/review.ts";
+import { needsLook, nextDue, openCheckIns, reviewReasons } from "../domain/review.ts";
 import type { Annotation, CheckIn, CheckInMethod, Exercise, RehabPlan } from "../domain/types.ts";
 import { PULSE, SYMPTOMS } from "../domain/validation.ts";
 import type { RehabDetail } from "../db/rehab.ts";
@@ -40,6 +40,16 @@ const Receipt = ({ c, reply, now }: { c: CheckIn; reply: Annotation | undefined;
   </section>
 );
 
+const SENT: Record<CheckInMethod, string> = { questionnaire: "regular check-in", pulse: "quick check-in", symptoms: "symptoms", flare_up: "flare-up" };
+/** Answers "has my PT seen it?" without scrolling. What is still waiting always comes before what has been seen. */
+function SeenLine({ waiting, seen, now }: { waiting: CheckIn[]; seen: CheckIn | undefined; now: Date }) {
+  const first = waiting[0] ?? seen;
+  if (!first) return null;
+  return (
+    <a class="seen" href="#sent">Your {SENT[first.method]}, {shortDate(first.loggedAt, now)}. <b>{first.lookedAt ? `Your PT ${first.answeredBy ? "replied" : "looked at this"} on ${shortDate(first.lookedAt, now)}` : "Your PT hasn't looked at this yet"}</b>{waiting.length > 1 && `, and ${waiting.length - 1} more`}.</a>
+  );
+}
+
 const NoteEntry = ({ note, now }: { note: Annotation; now: Date }) => (
   <div class="entry note"><p><b>{noteSubject(note)}</b> <time datetime={note.loggedAt}>{shortDate(note.loggedAt, now)}</time></p><NoteText note={note} now={now} /></div>
 );
@@ -51,10 +61,11 @@ const SentList = ({ checkIns, notes, isClosed, now }: { checkIns: CheckIn[]; /**
 const PulseFields = ({ state }: { state: FormState }) => <>{Object.entries(PULSE).map(([key, q]) => <Choices state={state} name={key} legend={q.label} options={optionPairs(q.options)} even />)}</>;
 const painLimit = (cap: number) => (cap === 0 ? "Your PT wants these to stay free of pain." : `Your PT wants pain to stay at ${cap} out of 10 or below while you do them.`);
 
-function ExerciseCard({ x, notes, top, now }: { x: Exercise; notes: Annotation[]; /** Already shown in full at the top of the page. */ top: Annotation | undefined; now: Date }) {
+function ExerciseCard({ x, place, notes, top, now }: { x: Exercise; /** Such as 1 of 3, for the ones to do. */ place: string | null; notes: Annotation[]; /** Already shown in full at the top of the page. */ top: Annotation | undefined; now: Date }) {
   const latest = notes.find((n) => n.exerciseId === x.id);
   return (
     <li class={x.status}>
+      {place && <p class="place">{place}</p>}
       <h3>{x.name}</h3>
       {x.status === "active" ? <><Dose x={x} />{x.how && <p class="words">{x.how}</p>}</>
         : <p class="stand">{x.status === "paused" ? "Paused by your PT. Leave this one out for now." : `Taken out by your PT, ${shortDate(x.changedAt!, now)}. You don't need to do this one.`}</p>}
@@ -73,7 +84,10 @@ export function ClientPage({ page, detail, now, mode, sent }: { page: PageInfo; 
   const isRecent = (iso: string | null) => iso !== null && at - Date.parse(iso) < WEEK;
   const exercises = detail.exercises.filter((x) => x.status !== "removed" || isRecent(x.changedAt));
   const checkIn = (m: CheckInMethod) => `/client/${plan.id}/check-in/${m}`;
-  const hasPulse = plan.methods.includes("pulse") && !notStarted;
+  const toDo = exercises.filter((x) => x.status === "active");
+  // "Compared with last time" means nothing the first time, so the first check-in is the one with scores in it.
+  const isFirst = checkIns.length === 0;
+  const hasPulse = plan.methods.includes("pulse") && !notStarted && !isFirst;
   const due = nextDue(plan, checkIns);
   const isDue = ukDay(new Date(due)) <= ukDay(now);
   const ways = ORDER.filter((m) => plan.methods.includes(m) && (hasPulse || notStarted || m !== "questionnaire"));
@@ -88,6 +102,9 @@ export function ClientPage({ page, detail, now, mode, sent }: { page: PageInfo; 
   const recent = isClosed ? undefined : annotations.find((a) => isRecent(a.loggedAt));
   const lead = recent === reply ? undefined : recent;
   const top = lead ?? reply;
+  const answered = lead && checkIns.find((c) => c.answeredBy === lead.id);
+  const others = isClosed ? [] : openCheckIns(checkIns).filter((c) => c !== receipt);
+  const seen = isClosed || receipt ? undefined : checkIns.find((c) => needsLook(c) && isRecent(c.lookedAt));
   const notes = annotations.filter((a) => a !== top);
   const list = { notes, isClosed, now };
   const quick = hasPulse
@@ -105,37 +122,44 @@ export function ClientPage({ page, detail, now, mode, sent }: { page: PageInfo; 
       <p class="intro">{notStarted ? `Starts ${shortDate(plan.startDate, now)}` : `Week ${weekOf(plan.startDate, isClosed ? new Date(plan.archivedAt!) : now)}`}. Your goal: {plan.goal} {plan.isExample && <ExampleTag />}</p>
       {isClosed && <><p class="notice">This plan is closed, so check-ins are off. You can still read it.</p><Urgent /></>}
       {!isClosed && (
-        <section class="card this-week" aria-labelledby="week">
-          {lead && <div class="lead-note"><h2 id="week">From your PT, {shortDate(lead.loggedAt, now)}</h2><p class="quiet">{noteSubject(lead)}</p><NoteText note={lead} now={now} /></div>}
-          <div>{lead ? <h3>This week</h3> : <h2 id="week">This week</h2>}
+        <section class={lead && lead.body.length > 200 ? "card this-week long" : "card this-week"} aria-labelledby="week">
+          <SeenLine waiting={others} seen={seen} now={now} />
+          {lead && <div class="lead-note"><h2 id="week">From your PT, {shortDate(lead.loggedAt, now)}</h2><p class="quiet">{answered ? `Reply to your ${SENT[answered.method]}` : noteSubject(lead)}</p><NoteText note={lead} now={now} /></div>}
+          <div class="jobs">{lead ? <h3>This week</h3> : <h2 id="week">This week</h2>}
             <p><b>{plan.sessionsPerWeek} {plan.sessionsPerWeek === 1 ? "session" : "sessions"}.</b> {painLimit(plan.painCap)}</p>
-            <div class="actions">{!isPt && !notStarted && !receipt && <a class="button" href="#checkin">Check in</a>}<a href="#ex">See your exercises</a></div>
+            <div class="actions">
+              {toDo.length > 0 && <a class="button" href="#ex">See my {toDo.length === 1 ? "exercise" : `${toDo.length} exercises`}</a>}
+              {!isPt && !notStarted && !receipt && <a class="button secondary" href="#checkin">Say how it went</a>}
+              {!isPt && <a class="button secondary" href={checkIn("flare_up")}>Something feels worse</a>}
+            </div>
           </div>
         </section>
       )}
+      <section aria-labelledby="ex"><h2 id="ex">Your exercises</h2>
+        {plan.aboveCap && !isClosed && <div class="above-cap"><h3>If pain goes above {plan.painCap}</h3><p class="words">{plan.aboveCap}</p><p class="quiet">Written by your PT on {shortDate(plan.aboveCapAt!, now)}.</p></div>}
+        {exercises.length ? <ul class="exercises" role="list">{exercises.map((x) => <ExerciseCard x={x} place={x.status === "active" && toDo.length > 1 ? `${toDo.indexOf(x) + 1} of ${toDo.length}` : null} notes={annotations} top={top} now={now} />)}</ul> : <p>Your PT hasn't added any exercises yet.</p>}
+      </section>
       <div class="split client-top">
-        <section class="card" aria-labelledby="progress"><h2 id="progress" class="vh">Your progress</h2><ProgressView detail={detail} now={now} isClient /></section>
         {!isClosed && (
           <section class="card check-in" aria-labelledby="checkin">
-            <h2 id="checkin">{notStarted ? "Tell your PT something" : "How did today feel?"}</h2>
+            <h2 id="checkin">{notStarted ? "Tell your PT something" : isFirst ? "Your first check-in" : "How did today feel?"}</h2>
+            <Urgent />
             {receipt && quick ? <details><summary>Check in again</summary>{quick}</details> : quick}
             <ul class="ways" role="list">{ways.map((m) => { const text = <><b>{LINK[m][0]}</b><small>{about(m)}</small></>; return <li>{isPt ? <span>{text}</span> : <a href={checkIn(m)}>{text}</a>}</li>; })}</ul>
-            <Urgent />
           </section>
         )}
-        <section class="card plain sent" aria-labelledby="sent"><h2 id="sent">What you've sent</h2>
-          {checkIns.length === 0 ? <p>Nothing yet. Your check-ins will be listed here.</p> : (
-            <>
-              <SentList checkIns={newest} {...list} />
-              {earlier.length > 0 && <details><summary>Earlier check-ins</summary><SentList checkIns={earlier} {...list} /></details>}
-            </>
-          )}
-        </section>
+        <div class="stack-gap">
+          <section class="card plain sent" aria-labelledby="sent"><h2 id="sent">What you've sent</h2>
+            {isFirst ? <p>Nothing yet. Your check-ins will be listed here.</p> : (
+              <>
+                <SentList checkIns={newest} {...list} />
+                {earlier.length > 0 && <details><summary>Earlier check-ins</summary><SentList checkIns={earlier} {...list} /></details>}
+              </>
+            )}
+          </section>
+          {!isFirst && <section class="card plain" aria-labelledby="progress"><h2 id="progress" class="vh">Your progress</h2><ProgressView detail={detail} now={now} isClient /></section>}
+        </div>
       </div>
-      <section aria-labelledby="ex"><h2 id="ex">Your exercises</h2>
-        {exercises.length ? <ul class="exercises" role="list">{exercises.map((x) => <ExerciseCard x={x} notes={annotations} top={top} now={now} />)}</ul> : <p>Your PT hasn't added any exercises yet.</p>}
-        {plan.aboveCap && !isClosed && <div class="above-cap"><h3>If pain goes above {plan.painCap}</h3><p class="words">{plan.aboveCap}</p><p class="quiet">Written by your PT on {shortDate(plan.aboveCapAt!, now)}.</p></div>}
-      </section>
       {(notes.length > 0 || !top) && <section aria-labelledby="notes"><h2 id="notes">{top ? "Earlier notes from your PT" : "Notes from your PT"}</h2>
         {notes.length === 0 && <p>No notes yet.</p>}
         <div class="note-list">{notes.slice(0, 3).map((a) => <NoteEntry note={a} now={now} />)}</div>
@@ -147,7 +171,7 @@ export function ClientPage({ page, detail, now, mode, sent }: { page: PageInfo; 
 }
 
 export function CheckInPage({ page, plan, method, state }: { page: PageInfo; plan: RehabPlan; method: CheckInMethod; state: FormState }) {
-  const pain = <Choices state={state} name="pain" legend="Pain" hint="0 is no pain. 10 is the worst you can imagine." options={numbers(0, 10)} scale />;
+  const pain = <Choices state={state} name="pain" legend="Pain" ends={["0 is no pain", "10 is the worst you can imagine"]} options={numbers(0, 10)} scale />;
   const [title] = LINK[method];
   return (
     <Layout page={page} title={titled(state, title)} description="Log how your rehab is going." isPrivate area="client" narrow preview="An example check-in. Nothing you tap is kept, and no PT receives it.">
@@ -158,10 +182,10 @@ export function CheckInPage({ page, plan, method, state }: { page: PageInfo; pla
       <WriteForm action={`/client/${plan.id}/check-in/${method}`} canWrite>
         {method === "questionnaire" && <>
           {pain}
-          <Choices state={state} name="effort" legend="Effort" hint="1 is very easy. 10 is the most you could do." options={numbers(1, 10)} scale />
+          <Choices state={state} name="effort" legend="Effort" ends={["1 is very easy", "10 is the most you could do"]} options={numbers(1, 10)} scale />
           <Choices state={state} name="completion" legend="How much of your plan did you do?" options={[["0", "None"], ["25", "A quarter"], ["50", "Half"], ["75", "Most"], ["100", "All"]]} />
-          <Choices state={state} name="fatigue" legend="Tiredness" hint="0 is fresh. 10 is exhausted." options={numbers(0, 10)} scale />
-          <Choices state={state} name="confidence" legend="Confidence with the exercises" hint="0 is not confident. 10 is fully confident." options={numbers(0, 10)} scale />
+          <Choices state={state} name="fatigue" legend="Tiredness" ends={["0 is fresh", "10 is exhausted"]} options={numbers(0, 10)} scale />
+          <Choices state={state} name="confidence" legend="Confidence with the exercises" ends={["0 is not confident", "10 is fully confident"]} options={numbers(0, 10)} scale />
         </>}
         {method === "pulse" && <PulseFields state={state} />}
         {method === "symptoms" && <Choices state={state} name="tags" legend="What you noticed" hint="Choose all that apply." type="checkbox" options={optionPairs(SYMPTOMS)} />}

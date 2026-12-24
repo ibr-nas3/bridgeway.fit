@@ -56,18 +56,19 @@ export function Select({ state, name, label, options, prefix = "", blank }: { st
   );
 }
 
-export function Choices({ state, name, legend, options, type = "radio", hint, prefix = "", scale, even }: {
+export function Choices({ state, name, legend, options, type = "radio", hint, ends, prefix = "", scale, even }: {
   state: FormState; name: string; legend: string; options: readonly (readonly [string, string])[];
-  type?: "radio" | "checkbox"; hint?: string; prefix?: string; scale?: boolean; /** Options share the width equally. */ even?: boolean;
+  type?: "radio" | "checkbox"; hint?: string; /** What each end of a scale means. */ ends?: readonly [string, string]; prefix?: string; scale?: boolean; /** Options share the width equally. */ even?: boolean;
 }) {
   const id = prefix + name;
   const error = state.errors[name];
   const chosen = state.values[name];
   const isChosen = (v: string) => (Array.isArray(chosen) ? chosen.includes(v) : chosen === v);
   return (
-    <fieldset class={["choices", scale && "scale", even && "even"].filter(Boolean).join(" ")} aria-describedby={[hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined}>
+    <fieldset class={["choices", scale && "scale", even && "even"].filter(Boolean).join(" ")} aria-describedby={[(hint || ends) && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined}>
       <legend>{legend}</legend>
       {hint && <p class="hint" id={`${id}-hint`}>{hint}</p>}
+      {ends && <p class="hint ends" id={`${id}-hint`}><span>{ends[0]}<span class="vh">. </span></span><span>{ends[1]}</span></p>}
       {error && <p class="error" id={`${id}-error`}>{error}</p>}
       <div class="options">
         {options.map(([v, text], i) => (

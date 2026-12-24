@@ -13,8 +13,8 @@ interface LayoutProps {
   isPrivate?: boolean; structuredData?: object; /** The PT workspace and a client's own pages leave out the public menu. */ area?: "pt" | "home" | "client"; /** One centred column, for pages with one thing to do or read. */ narrow?: boolean; /** Said at the top of private pages when nothing is saved. */ preview?: Child;
 }
 
-const NAV = [["/for-clients", "For clients"], ["/for-pts", "For PTs"], ["/plans", "Client plans"], ["/contact", "Contact"]] as const;
-const PT_NAV = [["/pt", "Today"], ["/pt/rehab", "Rehab plans"], ["/pt/plans", "Plan builder"]] as const;
+const NAV = [["/for-clients", "For clients"], ["/for-pts", "For PTs"], ["/plans", "Client plans"], business.email.isPlaceholder ? ["/faq", "FAQ"] : ["/contact", "Contact"]] as const;
+const PT_NAV = [["/pt", "Today"], ["/pt/rehab", "Rehab plans"], ["/pt/plans", "Client plans"]] as const;
 
 export function Layout({ page, title, description, children, isPrivate, structuredData, area, narrow, preview = "Example data. Look around: saving is switched off." }: LayoutProps) {
   const fullTitle = title === business.name ? title : `${title} | ${business.name}`;
@@ -42,9 +42,10 @@ export function Layout({ page, title, description, children, isPrivate, structur
           <meta name="twitter:card" content="summary_large_image" />
           <meta name="theme-color" content="#d5e8ee" />
           <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-          {["figtree", "newsreader"].map((font) => <link rel="preload" href={`/fonts/${font}.woff2`} as="font" type="font/woff2" crossorigin="" />)}
+          <link rel="preload" href="/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin="" />
           <link rel="stylesheet" href="/theme.css" />
           <link rel="stylesheet" href="/styles.css" />
+          <link rel="stylesheet" href="/refine.css" />
           {structuredData && <script type="application/ld+json">{raw(JSON.stringify(structuredData).replaceAll("<", "\\u003c"))}</script>}
         </head>
         <body class={area}>

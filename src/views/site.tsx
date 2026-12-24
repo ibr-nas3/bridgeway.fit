@@ -40,54 +40,71 @@ const Phone = () => (
   </div>
 );
 
+const FOR_PTS = [
+  ["Nothing drops off by itself", "Flare-ups, sharp pain and unanswered notes stay on your list until you reply or mark them as looked at."],
+  ["Every change is written down", "Change, pause or take out an exercise and your client sees what changed and when, with your reason if you give one."],
+] as const;
+/** Things a visitor can check for themselves, including what Bridgeway does not do. */
+const LIMITS = [
+  ["No medical advice", "The advice a client sees comes from their PT, in the PT's own words."],
+  ["Not an emergency service", "Check-ins are not watched around the clock. Every check-in page says when to call 999 or NHS 111."],
+  ["No cut of your fees", "PTs pay a flat fee. We never take a percentage of what they charge."],
+  ["Not open for sign-up yet", "What you can try today is a preview with example clients. Example check-ins are not stored."],
+] as const;
+const Points = ({ of, class: className }: { of: readonly (readonly [string, string])[]; class?: string }) => (
+  <ul class={["points", className].filter(Boolean).join(" ")} role="list">{of.map(([title, text]) => <li><b>{title}</b><span>{text}</span></li>)}</ul>
+);
+/** The PT's real list, filled with the example clients. */
+const TodayPanel = ({ rows, now }: { rows: ClientRow[]; now: Date }) => (
+  <div class="window today-panel"><p class="window-title">Today <ExampleTag /></p><p class="quiet">{summaryLine(rows)}</p><ClientList rows={rows} now={now} /></div>
+);
+const cheapest = Math.min(...tiers.map((t) => t.monthlyPence));
+
 export function HomePage({ page, rows, example, now }: { page: PageInfo; rows: ClientRow[]; example: RehabDetail | null; now: Date }) {
   const note = example?.annotations[0];
   return (
-    <Layout page={page} title={business.name} description="Bridgeway keeps rehab clients and their PT side by side between sessions, with quick check-ins and plans that change week by week." structuredData={organisation(page.origin)} area="home">
+    <Layout page={page} title={business.name} description="Bridgeway keeps rehab clients and their PT in touch between sessions, with quick check-ins and plans that change week by week." structuredData={organisation(page.origin)} area="home">
       <div class="hero">
         <img src="/art/bridge.svg" alt="" width="2880" height="1000" />
         <div class="wrap">
           <h1>Nobody should have to recover alone</h1>
-          <p class="lead">Bridgeway keeps people coming back from injury side by side with their personal trainer (PT), between sessions and week by week.</p>
+          <p class="lead">Bridgeway keeps people coming back from injury in touch with their personal trainer (PT) between sessions. Clients check in. PTs see who needs them first.</p>
           <div class="actions"><a class="button" href="/pt">Try the example workspace</a><a class="button glass" href="/for-clients">I'm recovering</a></div>
         </div>
       </div>
-      <section class="wrap story" aria-labelledby="story">
-        <h2 id="story">A good plan changes as you do</h2>
-        <p class="lead">Your PT knows your goal, notices how each week goes and adjusts the plan when you need it.</p>
-        <div class="way">
-          <svg viewBox="0 0 1160 130" preserveAspectRatio="none" aria-hidden="true"><path d="M13 13H215C285 13 235 103 310 103S480 63 606 63S770 13 903 13H1160" /></svg>
-          <ol role="list">{WEEKS.map(([week, title, text]) => <li><b>{week}</b><h3>{title}</h3><p>{text}</p></li>)}</ol>
-        </div>
-        <p class="quiet">An example, not a real client.</p>
+      <section class="wrap for-pts" aria-labelledby="for-pts">
+        {rows.length > 0 && <TodayPanel rows={rows} now={now} />}
+        <div class="copy"><h2 id="for-pts">For PTs: see who needs you, and why</h2><Points of={FOR_PTS} /><p><a href="/for-pts">See pricing for PTs</a></p></div>
       </section>
-      <section class="workspace" aria-labelledby="for-pts">
+      <section class="story" aria-labelledby="story">
         <div class="wrap">
-          <div class="section-head"><h2 id="for-pts">See who needs you first</h2><p>Flare-ups, sharp pain and unanswered notes stay at the top until you've dealt with them.</p></div>
-          {example && (
-            <div class="window">
-              <div><p class="window-title">Today <ExampleTag /></p><p class="quiet">{summaryLine(rows)}</p><ClientList rows={rows} now={now} selected={example.plan.id} /></div>
-              <div><p class="window-title">{example.plan.title}</p><ProgressView detail={example} now={now} showWeeks={false} />
-                {note && <div class="entry note"><p><b>{noteSubject(note)}</b> <time datetime={note.loggedAt}>{shortDate(note.loggedAt, now)}</time></p><NoteText note={note} now={now} /></div>}
-              </div>
+          <h2 id="story">A good plan changes as you do</h2>
+          <p class="lead">Your PT knows your goal, notices how each week goes and adjusts the plan when you need it.</p>
+          <div class="way">
+            <svg viewBox="0 0 1160 130" preserveAspectRatio="none" aria-hidden="true"><path d="M13 13H215C285 13 235 103 310 103S480 63 606 63S770 13 903 13H1160" /></svg>
+            <ol role="list">{WEEKS.map(([week, title, text]) => <li><b>{week}</b><h3>{title}</h3><p>{text}</p></li>)}</ol>
+          </div>
+          {example ? (
+            <div class="window proof">
+              <div><ProgressView detail={example} now={now} showWeeks={false} /></div>
+              <div><p class="window-title">What the PT changed</p>{note && <div class="entry note"><p><b>{noteSubject(note, true)}</b> <time datetime={note.loggedAt}>{shortDate(note.loggedAt, now)}</time></p><NoteText note={note} now={now} /></div>}<p class="quiet">{example.plan.clientLabel}, not a real person.</p></div>
             </div>
-          )}
+          ) : <p class="quiet">An example, not a real client.</p>}
         </div>
       </section>
       <section class="wrap client-side" aria-labelledby="clients">
-        <Phone />
         <div>
-          <h2 id="clients">A minute after each session</h2>
-          <p class="lead">Three quick taps tell your PT how it went, and you can see when they've looked. You don't have to be a gym person.</p>
+          <h2 id="clients">For clients: a minute after each session</h2>
+          <p class="lead">Three quick taps tell your PT how it went, and you can see when they've looked. If something feels worse, there is a button for that too.</p>
           <div class="actions">{example && <a class="button" href={`/client/${example.plan.id}`}>Try a client's plan</a>}<a class="button secondary" href="/for-clients">How it works for clients</a></div>
         </div>
+        <Phone />
       </section>
-      <section class="closing" aria-labelledby="price">
-        <div class="wrap">
-          <h2 id="price">One flat fee. Your prices stay yours.</h2>
-          <p class="lead">PTs pay by seats and active rehab plans, never a percentage of what they charge. Sign-up is not open yet.</p>
-          <a class="button peach" href="/for-pts">See pricing for PTs</a>
-        </div>
+      <section class="wrap limits" aria-labelledby="limits"><h2 id="limits">What to know before you rely on it</h2><Points of={LIMITS} class="across" /></section>
+      <section class="wrap closing" aria-labelledby="price">
+        <div><h2 id="price">One flat fee. Your prices stay yours.</h2>
+          <p class="lead">From {formatPence(cheapest)} a month for one PT.{platformBilling.arePlaceholders && " Example prices, which may change before launch."}</p></div>
+        <a class="button" href="/for-pts">See pricing for PTs</a>
       </section>
     </Layout>
   );
@@ -96,17 +113,21 @@ export function HomePage({ page, rows, example, now }: { page: PageInfo; rows: C
 const CLIENT_STEPS = [
   ["Your PT sets up your plan", "They choose the exercises, a goal that matters to you and how much pain is all right."],
   ["You say how it went", "Three taps after a session. If something feels worse, there is a button for that too."],
-  ["Your plan changes with you", "Your PT can ease off, pause an exercise or build up. You see what changed and why."],
+  ["Your plan changes with you", "Your PT can ease off, pause an exercise or build up. You see what changed."],
 ] as const;
 export const ForClientsPage = ({ page }: { page: PageInfo }) => (
   <Layout page={page} title="For clients" description="How Bridgeway keeps you and your personal trainer in touch while you recover from an injury.">
-    <h1>You're not doing this on your own</h1>
-    <p class="intro">Bridgeway is where you and your personal trainer (PT) keep in touch between sessions while you come back from an injury.</p>
-    <div class="actions"><a class="button" href="/client/example-a">Try an example plan</a><a class="button secondary" href="/plans">Compare client plans</a></div>
-    <ol class="steps" role="list">{CLIENT_STEPS.map(([title, text]) => <li class="card"><h2>{title}</h2><p>{text}</p></li>)}</ol>
-    <section aria-labelledby="start"><h2 id="start">How to start</h2>
-      <p>Your PT needs to use Bridgeway, and they set up your plan for you. Sign-up isn't open yet, and we can't find you a PT yet either. For now you can try the example and see whether it would help you.</p>
-    </section>
+    <div class="beside">
+      <div>
+        <h1>You're not doing this on your own</h1>
+        <p class="intro">Bridgeway is where you and your personal trainer (PT) keep in touch between sessions while you come back from an injury.</p>
+        <div class="actions"><a class="button" href="/client/example-a">Try an example plan</a><a class="button secondary" href="/plans">Compare client plans</a></div>
+        <p class="quiet">Sign-up isn't open yet, and we can't find you a PT yet either. The example shows you what it's like.</p>
+        <h2>How it works</h2>
+        <ol class="path" role="list">{CLIENT_STEPS.map(([title, text]) => <li><h3>{title}</h3><p>{text}</p></li>)}</ol>
+      </div>
+      <Phone />
+    </div>
     <section aria-labelledby="not"><h2 id="not">What it doesn't do</h2>
       <p>Bridgeway never gives medical advice. The advice you see comes from your PT.</p>
       <Urgent />
@@ -115,8 +136,9 @@ export const ForClientsPage = ({ page }: { page: PageInfo }) => (
 );
 
 export interface Estimate { seats: number; activePlans: number; cadence: "monthly" | "annual"; error: string | null }
-export function ForPtsPage({ page, estimate }: { page: PageInfo; estimate: Estimate }) {
+export function ForPtsPage({ page, estimate, rows, now }: { page: PageInfo; estimate: Estimate; rows: ClientRow[]; now: Date }) {
   const options = compareTiers(estimate.seats, estimate.activePlans, estimate.cadence);
+  const hasOtherFirst = options.some(({ bill }) => bill.firstPaymentPence !== bill.recurringPence);
   const per = estimate.cadence === "annual" ? "a year" : "a month";
   return (
     <Layout page={page} title="For PTs" description="Flat platform pricing for rehab PTs, based on seats and active rehab plans.">
@@ -136,6 +158,12 @@ export function ForPtsPage({ page, estimate }: { page: PageInfo; estimate: Estim
       ))}</ul>
       <p class="quiet">{platformBilling.arePlaceholders && "These are example prices and may change before launch. "}Need more room? Add {overageBlock.plans} active rehab plans for {formatPence(overageBlock.monthlyPence)} a month. Never added automatically.</p>
 
+      {rows.length > 0 && (
+        <section class="for-pts plain" aria-labelledby="get"><TodayPanel rows={rows} now={now} />
+          <div class="copy"><h2 id="get">What you get on every tier</h2><Points of={FOR_PTS} /><a class="button" href="/pt">Try the example workspace</a></div>
+        </section>
+      )}
+
       <section class="card estimator" aria-labelledby="estimate"><h2 id="estimate">Estimate your cost</h2>
         <form method="get" action="/for-pts#estimate" class="estimate">
           <div class="field short"><label for="seats">PT seats</label><input id="seats" name="seats" type="number" min={1} max={100} value={estimate.seats} /></div>
@@ -146,12 +174,12 @@ export function ForPtsPage({ page, estimate }: { page: PageInfo; estimate: Estim
         {estimate.error && <p class="error" role="alert">{estimate.error}</p>}
         <table class="stack">
           <caption>Tiers that fit, lowest cost first</caption>
-          <thead><tr><th scope="col">Tier</th><th scope="col">Made up of</th><th scope="col">Total {per}</th><th scope="col">First payment</th></tr></thead>
+          <thead><tr><th scope="col">Tier</th><th scope="col">Made up of</th><th scope="col">Total {per}</th>{hasOtherFirst && <th scope="col">First payment</th>}</tr></thead>
           <tbody>{options.map(({ tier, bill }, i) => (
             <tr class={i === 0 ? "best" : undefined}><th scope="row">{tier.name} {i === 0 && options.length > 1 && <span class="pill">Lowest cost</span>}</th>
               <td data-label="Made up of">{bill.lineItems.map((l) => <span class="line">{l.quantity > 1 && `${l.quantity} × `}{l.label}: {formatPence(l.totalPence)}</span>)}</td>
               <td data-label={`Total ${per}`}><strong>{formatPence(bill.recurringPence)}</strong></td>
-              <td data-label="First payment">{formatPence(bill.firstPaymentPence)}</td></tr>
+              {hasOtherFirst && <td data-label="First payment">{formatPence(bill.firstPaymentPence)}</td>}</tr>
           ))}</tbody>
         </table>
       </section>
@@ -161,7 +189,7 @@ export function ForPtsPage({ page, estimate }: { page: PageInfo; estimate: Estim
         <h3>If you go over your cap</h3>
         <p>Nothing changes for {graceDays} days. After that you can keep working on plans that are already active, and clients can still check in. Starting or resuming other plans waits until you archive one, add a block or change tier.</p>
       </section>
-      <p class="after">Platform sign-up is not open yet. <a href="/contact">Contact us</a> with questions.</p>
+      <div class="after"><p>Platform sign-up is not open yet.{!business.email.isPlaceholder && <> <a href="/contact">Contact us</a> with questions.</>}</p><a class="button" href="/pt">Try the example workspace</a></div>
     </Layout>
   );
 }
@@ -185,38 +213,45 @@ export const AboutPage = ({ page }: { page: PageInfo }) => (
 );
 
 export function FaqPage({ page }: { page: PageInfo }) {
-  const items: [string, Child][] = [
-    ["Who sets the price of a client plan?", "The PT. Each PT sets their own prices, session lengths and joining fee."],
-    ["What do I pay first?", "The plan price plus any one-off joining fee. Both are shown together on every plan, with the total."],
-    ["Can I choose more than one plan?", "No, one at a time. You can change your choice whenever you like."],
-    ["Can I sign up online?", "Not yet. You can look at the plans and try an example, but nothing can be bought or booked here."],
-    ["What if I have a flare-up?", "Choose \"Something feels worse\" on your plan. It stays on your PT's list until they look at it or reply, and your page shows when they have. Check-ins are not watched around the clock. Call 999 in an emergency, or use NHS 111 for urgent medical help."],
-    ["Can I join if I am new to exercise?", "Yes. Your PT sets the starting point and adjusts it from your check-ins."],
-    ["How does Bridgeway charge PTs?", <>A flat fee by PT seat and active rehab plans, with no percentage of client prices. <a href="/for-pts">See platform pricing</a>.</>],
-    ["What happens if a PT goes over their cap?", `Nothing is restricted for ${graceDays} days. After that, plans already active keep working, but starting others waits until there is room.`],
+  const groups: [string, [string, Child][]][] = [
+    ["For clients", [
+      ["What if I have a flare-up?", "Choose \"Something feels worse\" on your plan. It stays on your PT's list until they look at it or reply, and your page shows when they have. Check-ins are not watched around the clock. Call 999 in an emergency, or use NHS 111 for urgent medical help."],
+      ["Can I join if I am new to exercise?", "Yes. Your PT sets the starting point and adjusts it from your check-ins."],
+      ["Can I sign up online?", "Not yet. You can look at the plans and try an example, but nothing can be bought or booked here."],
+      ["Who sets the price of a client plan?", "The PT. Each PT sets their own prices, session lengths and joining fee."],
+      ["What do I pay first?", "The plan price plus any one-off joining fee. Both are shown together on every plan, with the total."],
+      ["Can I choose more than one plan?", "No, one at a time. You can change your choice whenever you like."],
+    ]],
+    ["For PTs", [
+      ["How does Bridgeway charge PTs?", <>A flat fee by PT seat and active rehab plans, with no percentage of client prices. <a href="/for-pts">See platform pricing</a>.</>],
+      ["What happens if a PT goes over their cap?", `Nothing is restricted for ${graceDays} days. After that, plans already active keep working, but starting others waits until there is room.`],
+    ]],
   ];
   return (
     <Layout page={page} title="FAQ" description="Answers about client plans, check-ins and platform pricing for PTs." narrow>
       <h1>Questions and answers</h1>
-      <div class="faq">{items.map(([q, a]) => <details><summary><h2>{q}</h2></summary><p>{a}</p></details>)}</div>
+      {groups.map(([who, items], g) => <section class="faq"><h2>{who}</h2>{items.map(([q, a], i) => <details open={g + i === 0}><summary><h3>{q}</h3></summary><p>{a}</p></details>)}</section>)}
     </Layout>
   );
 }
 
 export const ContactPage = ({ page }: { page: PageInfo }) => (
-  <Layout page={page} title="Contact" description="Email, phone and contact hours for Bridgeway." structuredData={organisation(page.origin)}>
+  <Layout page={page} title="Contact" description="How to get in touch with Bridgeway." structuredData={organisation(page.origin)} narrow={business.email.isPlaceholder}>
     <h1>Contact</h1>
-    <p class="intro">Questions about a client plan or using Bridgeway as a PT? You may find a quick answer in the <a href="/faq">FAQ</a>.</p>
-    <div class="two">
-      <div class="card">
-        <h2>Email</h2><EmailAddress />
-        <h2>Phone</h2><PhoneNumber />
-        <h2>Address</h2><p><Placeholder>{business.address}</Placeholder></p>
+    {business.email.isPlaceholder ? <>
+      <p class="intro">We're not taking messages yet. Sign-up isn't open, so for now the best way to see whether Bridgeway suits you is to try it.</p>
+      <div class="card"><ul class="ways" role="list">{([["/pt", "Try the example workspace", "See it as a PT, with example clients."], ["/client/example-a", "Try an example plan", "See it as a client, and send an example check-in."], ["/faq", "Questions and answers", "Prices, flare-ups and how check-ins work."]] as const)
+        .map(([href, name, about]) => <li><a href={href}><b>{name}</b><small>{about}</small></a></li>)}</ul></div>
+    </> : <>
+      <p class="intro">Questions about a client plan or using Bridgeway as a PT? You may find a quick answer in the <a href="/faq">FAQ</a>.</p>
+      <div class="two">
+        <div class="card">
+          <h2>Email</h2><EmailAddress />
+          {!business.phone.isPlaceholder && <><h2>Phone</h2><PhoneNumber /></>}
+        </div>
+        <div class="card"><h2>Hours</h2><Hours /></div>
       </div>
-      {!business.email.isPlaceholder && <div class="card"><h2>Hours</h2><Hours /></div>}
-    </div>
-    <h2>PTs asking about billing</h2>
-    <p>Bridgeway charges PTs a flat fee by seat and active rehab plans, and takes no percentage of client prices. <a href="/for-pts">See platform pricing</a>.</p>
+    </>}
   </Layout>
 );
 
@@ -267,7 +302,7 @@ export const MessagePage = ({ page, title, children }: { page: PageInfo; title: 
 export const NotFoundPage = ({ page }: { page: PageInfo }) => (
   <MessagePage page={page} title="Page not found">
     <p class="intro">The address may be mistyped, or a PT may have archived the plan.</p>
-    <div class="card"><ul class="ways" role="list">{([["/", "Home", "Start again from the beginning."], ["/plans", "Client plans", "Compare plans and prices."], ["/for-pts", "Pricing for PTs", "What Bridgeway costs."], ["/contact", "Contact us", "Ask a question."]] as const)
+    <div class="card"><ul class="ways" role="list">{([["/", "Home", "Start again from the beginning."], ["/plans", "Client plans", "Compare plans and prices."], ["/for-pts", "Pricing for PTs", "What Bridgeway costs."], ["/pt", "The example workspace", "See how it works for a PT."]] as const)
       .map(([href, name, about]) => <li><a href={href}><b>{name}</b><small>{about}</small></a></li>)}</ul></div>
   </MessagePage>
 );

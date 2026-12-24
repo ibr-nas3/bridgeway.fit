@@ -10,7 +10,7 @@ import type { Exercise, Pt, RehabPlan } from "../domain/types.ts";
 import { validateAnnotation, validateExercise, validatePlan, validateRehabPlan, type Form } from "../domain/validation.ts";
 import type { FormState } from "../views/forms.tsx";
 import { PlanBuilderPage, PlanFormPage } from "../views/plans.tsx";
-import { clientRows } from "../views/clients.tsx";
+import { clientRows, isWaiting } from "../views/clients.tsx";
 import { ExercisePage, NotePage, RehabFormPage, RehabListPage, RehabPage, TodayPage } from "../views/workspace.tsx";
 import { ClientPage } from "../views/client.tsx";
 import { MessagePage } from "../views/site.tsx";
@@ -137,7 +137,10 @@ ptRoutes.get("/rehab/:id", async (c) => {
   const now = await currentTime(c);
   const open = await openPlan(c, c.req.param("id"), now);
   if (!open) return c.notFound();
-  return c.html(<RehabPage page={pageInfo(c)} {...open} now={now} note={blank} exercise={blank} saved={c.req.query("saved")} showAll={c.req.query("weeks") === "all"} />);
+  const saved = c.req.query("saved");
+  const isHandled = saved === "reply" || saved === "looked";
+  const next = isHandled ? (await rehabRows(c, await currentPt(c), now)).rows.find((row) => isWaiting(row) && row.plan.id !== open.detail.plan.id) : null;
+  return c.html(<RehabPage page={pageInfo(c)} {...open} now={now} note={blank} exercise={blank} next={next} saved={saved} showAll={c.req.query("weeks") === "all"} />);
 });
 ptRoutes.get("/rehab/:id/preview", async (c) => {
   const now = await currentTime(c);

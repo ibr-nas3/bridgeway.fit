@@ -5,7 +5,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { trimTrailingSlash } from "hono/trailing-slash";
 import { business } from "./config.ts";
 import { LEGAL_PATHS, AboutPage, ContactPage, FaqPage, ForClientsPage, ForPtsPage, HomePage, LegalPage, MessagePage, NotFoundPage } from "./views/site.tsx";
-import { currentTime, pageInfo, type AppEnv } from "./context.ts";
+import { currentTime, pageInfo, type AppEnv, type Ctx } from "./context.ts";
 import { PlanPage, PlansPage, YourPlanPage } from "./views/plans.tsx";
 import { findActivePlan, listPlans, listPts } from "./db/plans.ts";
 import { getRehabDetail, listClients } from "./db/rehab.ts";
@@ -51,10 +51,14 @@ app.use(async (c, next) => {
   return next();
 });
 
-app.get("/", async (c) => {
+/** The example clients, for the pictures of the workspace on public pages. Never anyone real. */
+async function exampleRows(c: Ctx, now: Date) {
   const pt = (await listPts(c.env.DB)).find((p) => p.isExample);
+  return pt ? clientRows((await listClients(c.env.DB, pt.id, now)).filter((r) => r.plan.isExample && !r.plan.archivedAt), now) : [];
+}
+app.get("/", async (c) => {
   const now = await currentTime(c);
-  const rows = pt ? clientRows((await listClients(c.env.DB, pt.id, now)).filter((r) => r.plan.isExample && !r.plan.archivedAt), now) : [];
+  const rows = await exampleRows(c, now);
   // Prefer a client with a settled story to tell over one that needs a look.
   const first = rows.find((r) => r.status.kind === "ok" && r.scores.length > 1) ?? rows[0];
   const example = first ? await getRehabDetail(c.env.DB, first.plan.id) : null;
@@ -111,7 +115,7 @@ app.post("/your-plan/clear", (c) => {
   return c.redirect("/your-plan", 303);
 });
 
-app.get("/for-pts", (c) => {
+app.get("/for-pts", async (c) => {
   const read = (name: string, fallback: number, min: number, max: number) => {
     const value = c.req.query(name);
     if (value === undefined) return { n: fallback, ok: true };
@@ -121,7 +125,8 @@ app.get("/for-pts", (c) => {
   const seats = read("seats", 1, 1, 100);
   const plans = read("plans", 10, 0, 1000);
   const error = seats.ok && plans.ok ? null : "Enter 1 to 100 seats and 0 to 1,000 active rehab plans.";
-  return c.html(<ForPtsPage page={pageInfo(c)} estimate={{ seats: seats.n, activePlans: plans.n, cadence: c.req.query("billing") === "annual" ? "annual" : "monthly", error }} />);
+  const now = await currentTime(c);
+  return c.html(<ForPtsPage page={pageInfo(c)} rows={await exampleRows(c, now)} now={now} estimate={{ seats: seats.n, activePlans: plans.n, cadence: c.req.query("billing") === "annual" ? "annual" : "monthly", error }} />);
 });
 app.get("/for-clients", (c) => c.html(<ForClientsPage page={pageInfo(c)} />));
 app.get("/about", (c) => c.html(<AboutPage page={pageInfo(c)} />));

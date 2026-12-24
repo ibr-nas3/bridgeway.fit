@@ -60,7 +60,7 @@ describe("where a client stands", () => {
     expect(nextDue(p, [late]).slice(0, 10)).toBe("2026-10-28");
   });
   it("puts clients who need a look first and archived ones last", () => {
-    const at = (kind: ClientStatus["kind"], item: CheckIn | null = null) => ({ status: { kind, label: "", item, openCount: 0, isQuiet: false, lastHeardAt: null } });
+    const at = (kind: ClientStatus["kind"], item: CheckIn | null = null) => ({ status: { kind, label: "", item, openCount: 0, isQuiet: false, lastHeardAt: null, dueAt: "" } });
     const rows = [at("archived"), at("ok"), at("late"), at("note", recent), at("review", sharp("2026-06-27")), at("review", sharp("2026-06-20")), at("review", flare("2026-06-28"))];
     expect(rows.sort(byUrgency).map((r) => r.status.item?.id ?? r.status.kind)).toEqual(["f2026-06-28", "s2026-06-20", "s2026-06-27", "2026-06-28", "late", "ok", "archived"]);
   });

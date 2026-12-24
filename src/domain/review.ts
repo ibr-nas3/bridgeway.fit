@@ -44,27 +44,30 @@ const lastOf = (checkIns: readonly CheckIn[]) => checkIns.map((c) => c.loggedAt)
 export const nextDue = (plan: RehabPlan, checkIns: readonly CheckIn[]) => dueAfter(plan, lastOf(checkIns.filter((c) => c.method === "questionnaire")));
 
 export interface ClientStatus {
-  kind: "review" | "note" | "late" | "ok" | "archived"; label: string;
+  kind: "review" | "note" | "late" | "setup" | "ok" | "archived"; label: string;
   /** The check-in to look at first. */ item: CheckIn | null; openCount: number;
-  /** Nothing of any kind for longer than the plan's interval. */ isQuiet: boolean; lastHeardAt: string | null;
+  /** Nothing of any kind for longer than the plan's interval. */ isQuiet: boolean; lastHeardAt: string | null; /** When something was next expected from them. */ dueAt: string;
 }
 
 /** Where a rehab plan stands today. It says what was logged and does not judge how a client is recovering. */
-export function clientStatus(plan: RehabPlan, checkIns: readonly CheckIn[], now: Date, lastHeardAt = lastOf(checkIns)): ClientStatus {
+export function clientStatus(plan: RehabPlan, checkIns: readonly CheckIn[], now: Date, lastHeardAt = lastOf(checkIns), hasExercises = true): ClientStatus {
   const open = openCheckIns(checkIns);
   const item = open[0] ?? null;
-  const isQuiet = !plan.archivedAt && ukDay(new Date(dueAfter(plan, lastHeardAt))) < ukDay(now);
-  const rest = { item, openCount: open.length, isQuiet, lastHeardAt };
+  const dueAt = dueAfter(plan, lastHeardAt);
+  const isQuiet = !plan.archivedAt && ukDay(new Date(dueAt)) < ukDay(now);
+  const rest = { item, openCount: open.length, isQuiet, lastHeardAt, dueAt };
   if (plan.archivedAt) return { kind: "archived", label: "Archived", ...rest };
   if (item) {
     const reason = reviewReasons(item)[0];
     return { kind: reason ? "review" : "note", label: reason ?? "Left a note", ...rest };
   }
+  // A plan with nothing on it is the PT's to finish, not a client who is late or up to date.
+  if (!hasExercises) return { kind: "setup", label: "Needs exercises", ...rest };
   if (isQuiet) return { kind: "late", label: "Check-in late", ...rest };
   return { kind: "ok", label: plan.startDate > ukDay(now) ? "Not started" : "Up to date", ...rest };
 }
 
-const ORDER = { review: 0, note: 1, late: 2, ok: 3, archived: 4 } as const;
+const ORDER = { review: 0, note: 1, late: 2, setup: 3, ok: 4, archived: 5 } as const;
 /** Most urgent first, then the longest wait. Clients with the same standing keep their name order. */
 export function byUrgency(a: { status: ClientStatus }, b: { status: ClientStatus }): number {
   const flare = (s: ClientStatus) => (s.item?.method === "flare_up" ? 0 : 1);

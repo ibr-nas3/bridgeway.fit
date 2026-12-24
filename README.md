@@ -19,7 +19,7 @@ Business details, the example PT and platform tiers are in `src/config.ts`. Run 
 
 ## Change the colours
 
-Colours live in `public/theme.css` (now `docs/design/palettes/5-morning.css`). Copy another set over it, such as `cp docs/design/palettes/2-coast.css public/theme.css`. Open `docs/design/colour-options.html` to compare them. The home page scene (`public/art/bridge.svg`), icon, share image and browser bar colour (`src/views/layout.tsx`) are set separately.
+Colours live in `public/theme.css` (now `docs/design/palettes/5-morning.css`). `public/refine.css` loads last and overrides them, so change its first block too. Copy another set over it, such as `cp docs/design/palettes/2-coast.css public/theme.css`. Open `docs/design/colour-options.html` to compare them. The home page scene (`public/art/bridge.svg`), icon, share image and browser bar colour (`src/views/layout.tsx`) are set separately.
 
 ## Deploy
 
