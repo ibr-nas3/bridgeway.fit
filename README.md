@@ -19,12 +19,12 @@ Business details, the example PT and platform tiers are in `src/config.ts`. Run 
 
 ## Deploy
 
-The API token stays in Infisical. Wrangler reads it as `CLOUDFLARE_API_TOKEN`.
+`scripts/remote.sh` takes the API token from Infisical (project "bridgeway fit", `prod`) for one command at a time.
 
 ```sh
-infisical run --env=<env> -- npx wrangler d1 migrations apply DB --remote
-infisical run --env=<env> -- npm run db:seed:remote
-infisical run --env=<env> -- npx wrangler deploy
+scripts/remote.sh npx wrangler d1 migrations apply DB --remote
+scripts/remote.sh npm run db:seed:remote
+scripts/remote.sh npx wrangler deploy
 ```
 
 The deployed site is read-only and set to noindex. `ALLOW_WRITES` and `INDEXING` in `wrangler.jsonc` control this; the static files' noindex line is in `public/_headers`.

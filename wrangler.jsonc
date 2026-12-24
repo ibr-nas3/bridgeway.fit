@@ -7,7 +7,7 @@
   "preview_urls": false,
   "assets": { "directory": "./public" },
   "d1_databases": [
-    { "binding": "DB", "database_name": "bridgeway", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "bridgeway", "database_id": "0069755d-fa6a-4f24-a6b9-75eca2753c75", "migrations_dir": "migrations" }
   ],
   "vars": {
     // Set to "on" only when every placeholder has been replaced.
