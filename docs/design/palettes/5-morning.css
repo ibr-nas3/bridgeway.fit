@@ -1,0 +1,19 @@
+/* Morning: soft sky, white, deep teal and peach. The current choice; the scene on the home page is drawn to match. */
+:root {
+  --ground: #ffffff;
+  --paper: #ffffff;
+  --ink: #223b42;
+  --quiet: #566b70;
+  --deep: #24524f;
+  --on-deep: #ffffff;
+  --accent: #24625c;
+  --on-accent: #ffffff;
+  --accent-wash: #eef5f1;
+  --line: #e1e9e6;
+  --control: #6f8788;
+  --link: #24625c;
+  --pt: #8a4326;
+  --pt-wash: #fdf1e6;
+  --alert: #a3341f;
+  --notice: #fff3d6;
+}

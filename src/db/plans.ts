@@ -29,8 +29,8 @@ export async function findActivePlan(db: D1Database, ptSlug: string, planSlug: s
   const plan = siblings.find((p) => p.slug === planSlug);
   return plan ? { plan, siblings } : null;
 }
-export async function createPlan(db: D1Database, ptId: string, input: PlanInput, now: Date): Promise<string> {
-  const base = slugify(input.name);
+export async function createPlan(db: D1Database, ptId: string, input: PlanInput, now: Date) {
+  const base = slugify(input.name) || "plan";
   const { results } = await db.prepare("SELECT slug FROM client_plans WHERE pt_id = ?").bind(ptId).all<{ slug: string }>();
   const taken = new Set(results.map((r) => r.slug));
   let slug = base;
@@ -38,9 +38,11 @@ export async function createPlan(db: D1Database, ptId: string, input: PlanInput,
   const at = now.toISOString();
   await db.prepare(
     `INSERT INTO client_plans (id, pt_id, slug, name, suits, cadence, sessions_per_unit, session_minutes, price_pence, joining_fee_pence, min_quantity, max_quantity, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(crypto.randomUUID(), ptId, slug, input.name, input.suits, input.cadence, input.sessionsPerUnit, input.sessionMinutes, input.pricePence, input.joiningFeePence, input.minQuantity, input.maxQuantity, at, at).run();
-  return slug;
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14
+     WHERE NOT EXISTS (SELECT 1 FROM client_plans WHERE pt_id = ?2 AND name = ?4 AND suits = ?5 AND cadence = ?6 AND sessions_per_unit = ?7 AND session_minutes = ?8
+       AND price_pence = ?9 AND joining_fee_pence = ?10 AND min_quantity = ?11 AND max_quantity = ?12 AND created_at > ?15)`,
+  ).bind(crypto.randomUUID(), ptId, slug, input.name, input.suits, input.cadence, input.sessionsPerUnit, input.sessionMinutes, input.pricePence, input.joiningFeePence, input.minQuantity, input.maxQuantity, at, at,
+    new Date(now.getTime() - 10 * 60_000).toISOString()).run(); // a second tap within ten minutes is the same plan
 }
 /** The slug never changes, so links and saved selections keep working. */
 export async function updatePlan(db: D1Database, ptId: string, id: string, input: PlanInput, now: Date) {

@@ -1,5 +1,6 @@
 import { samplePt } from "../config.ts";
 import { ukDay } from "../domain/dates.ts";
+import { needsLook } from "../domain/review.ts";
 
 const q = (value: string | number | null) =>
   value === null ? "NULL" : typeof value === "number" ? String(value) : `'${value.replaceAll("'", "''")}'`;
@@ -29,10 +30,16 @@ export function seedStatements(now: Date): string[] {
   });
   for (const r of pt.rehabPlans) {
     const start = ago(r.startedDaysAgo);
-    out.push(`INSERT INTO rehab_plans (id, pt_id, client_label, title, goal, start_date, sessions_per_week, pain_cap, check_in_every_days, feedback_methods, is_example, created_at) VALUES ${row(r.id, pt.id, r.clientLabel, r.title, r.goal, ukDay(new Date(start)), r.sessionsPerWeek, r.painCap, r.checkInEveryDays, JSON.stringify(r.methods), 1, start)}`);
-    r.exercises.forEach((x, i) => out.push(`INSERT INTO rehab_exercises (id, rehab_plan_id, position, name, sets, reps, tempo) VALUES ${row(`${r.id}-x${i}`, r.id, i, x.name, x.sets, x.reps, x.tempo)}`));
-    r.annotations.forEach((a, i) => out.push(`INSERT INTO weekly_annotations (id, rehab_plan_id, week_number, kind, exercise_id, body, logged_at) VALUES ${row(`${r.id}-a${i}`, r.id, a.week, a.kind, a.exercise === null ? null : `${r.id}-x${a.exercise}`, a.body, ago(a.daysAgo))}`));
-    r.checkIns.forEach((c, i) => out.push(`INSERT INTO check_ins (id, rehab_plan_id, method, answers, note, logged_at) VALUES ${row(`${r.id}-c${i}`, r.id, c.method, JSON.stringify(c.answers), c.note, ago(c.daysAgo))}`));
+    out.push(`INSERT INTO rehab_plans (id, pt_id, client_label, title, goal, start_date, sessions_per_week, pain_cap, check_in_every_days, feedback_methods, is_example, created_at, above_cap, above_cap_at) VALUES ${row(r.id, pt.id, r.clientLabel, r.title, r.goal, ukDay(new Date(start)), r.sessionsPerWeek, r.painCap, r.checkInEveryDays, JSON.stringify(r.methods), 1, start, r.aboveCap, r.aboveCap ? start : null)}`);
+    const changedAt = (exercise: number) => { const a = r.annotations.findLast((n) => n.exercise === exercise && n.change); return a ? ago(a.daysAgo) : null; };
+    r.exercises.forEach((x, i) => out.push(`INSERT INTO rehab_exercises (id, rehab_plan_id, position, name, sets, reps, tempo, how, changed_at) VALUES ${row(`${r.id}-x${i}`, r.id, i, x.name, x.sets, x.reps, x.tempo, x.how, changedAt(i))}`));
+    r.annotations.forEach((a, i) => out.push(`INSERT INTO weekly_annotations (id, rehab_plan_id, week_number, kind, exercise_id, exercise_name, change, body, logged_at) VALUES ${row(`${r.id}-a${i}`, r.id, a.week, "general", a.exercise === null ? null : `${r.id}-x${a.exercise}`, a.exercise === null ? null : r.exercises[a.exercise]!.name, a.change ?? "", a.body, ago(a.daysAgo))}`));
+    r.checkIns.forEach((c, i) => {
+      const reply = r.annotations.findIndex((a) => a.repliesTo === i);
+      const looked = reply >= 0 ? r.annotations[reply]!.daysAgo : c.lookedDaysAgo;
+      const waits = needsLook({ ...c, painCap: r.painCap });
+      out.push(`INSERT INTO check_ins (id, rehab_plan_id, method, answers, note, logged_at, pain_cap, needs_look, looked_at, answered_by) VALUES ${row(`${r.id}-c${i}`, r.id, c.method, JSON.stringify(c.answers), c.note, ago(c.daysAgo), r.painCap, waits ? 1 : 0, looked === undefined ? null : ago(looked), reply >= 0 ? `${r.id}-a${reply}` : null)}`);
+    });
   }
   return out;
 }

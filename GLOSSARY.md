@@ -37,15 +37,26 @@ The exercises, goal and limits a PT sets for one client.
 _Avoid_: Programme, treatment plan
 
 **Weekly annotation**:
-A PT's note on what changes in a given week of a rehab plan.
+A PT's note in a given week of a rehab plan, with any change it reports. PTs and clients see it as a "note".
 _Avoid_: Comment, update
+
+**Change**:
+What the app writes when a PT alters an exercise or the pain cap, such as "Was 3 sets of 12, now 2 sets of 8." The PT can add why.
 
 **Check-in**:
 Anything a client logs against a rehab plan: a questionnaire, quick pulse, symptom tags or a flare-up flag.
 _Avoid_: Feedback form, survey
 
 **Pain cap**:
-The highest pain score, out of 10, a PT wants a client to work at.
+The highest pain score, out of 10, a PT wants a client to work at. Clients see it as their "pain limit".
+
+**Marked check-in**:
+A check-in with an answer the PT should see first: a flare-up, pain above the cap, less than half done, or certain symptoms. It is not a judgement about the client's health.
+_Avoid_: Alert, warning
+
+**Waiting check-in**:
+A marked check-in, or one with a note, that the PT has not yet replied to or marked as looked at.
+_Avoid_: Unread, open ticket
 
 ## Platform billing
 

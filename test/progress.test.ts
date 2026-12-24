@@ -4,7 +4,7 @@ import type { CheckIn, CheckInMethod, RehabPlan } from "../src/domain/types.ts";
 
 const plan = { startDate: "2026-01-05", archivedAt: null, painCap: 4 } as RehabPlan;
 const log = (day: string, pain: number | string, method: CheckInMethod = "questionnaire"): CheckIn =>
-  ({ id: day + method, method, answers: { pain }, note: "", loggedAt: `${day}T12:00:00.000Z` });
+  ({ id: day + method, method, answers: { pain }, note: "", loggedAt: `${day}T12:00:00.000Z`, painCap: 4, lookedAt: null, answeredBy: null });
 const now = new Date("2026-02-02T12:00:00Z"); // week 5
 
 describe("progress", () => {
@@ -19,6 +19,12 @@ describe("progress", () => {
     expect(p.points.map((x) => [x.pain, x.isFlareUp])).toEqual([[3, false], [8, true], [2, false]]);
     expect(p.summary).toBe("Pain down from 3 to 2 since week 1");
     expect(p.weeks.map((w) => w.logged)).toEqual([true, true, true, false, false]);
+  });
+  it("never reports a trend over the top of a newer flare-up or marked check-in", () => {
+    const better = [log("2026-01-06", 5), log("2026-01-20", 2)];
+    expect(progressOf(plan, [...better, log("2026-01-22", 9, "flare_up")], now).summary).toBe("Flare-up on 22 Jan: pain 9 out of 10");
+    expect(progressOf(plan, [...better, log("2026-01-22", "more", "pulse")], now).summary).toBe("Pain 2 out of 10 on 20 Jan");
+    expect(progressOf(plan, [...better, log("2026-01-22", "same", "pulse")], now).summary).toBe("Pain down from 5 to 2 since week 1");
   });
   it("shows only the last eight weeks", () => {
     const p = progressOf(plan, [log("2026-01-06", 9), log("2026-03-20", 3)], new Date("2026-03-23T12:00:00Z")); // week 12

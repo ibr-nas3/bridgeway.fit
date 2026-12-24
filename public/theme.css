@@ -1,19 +1,19 @@
-/* Harbour: Warm cream, deep green, soft coral. The current choice. */
+/* Morning: soft sky, white, deep teal and peach. The current choice; the scene on the home page is drawn to match. */
 :root {
-  --ground: #fbf5ea;
-  --paper: #fffdf8;
-  --ink: #20352e;
-  --quiet: #54665e;
-  --deep: #1f4a3d;
+  --ground: #ffffff;
+  --paper: #ffffff;
+  --ink: #223b42;
+  --quiet: #566b70;
+  --deep: #24524f;
   --on-deep: #ffffff;
-  --accent: #f0896b;
-  --on-accent: #2a1610;
-  --accent-wash: #fde6dc;
-  --line: #e3d8c4;
-  --control: #7d7a68;
-  --link: #1c5a49;
-  --pt: #6d3f73;
-  --pt-wash: #f7eff7;
-  --alert: #a12c1d;
-  --notice: #fff0c7;
+  --accent: #24625c;
+  --on-accent: #ffffff;
+  --accent-wash: #eef5f1;
+  --line: #e1e9e6;
+  --control: #6f8788;
+  --link: #24625c;
+  --pt: #8a4326;
+  --pt-wash: #fdf1e6;
+  --alert: #a3341f;
+  --notice: #fff3d6;
 }
