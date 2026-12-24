@@ -171,3 +171,9 @@ it("shows platform tiers and the estimate", async () => {
   const page = await text(get("/for-pts?seats=4&plans=105&billing=annual"));
   for (const s of ["£29", "£59", "£119", "£290", "£25 a month each", "£1,590"]) expect(page).toContain(s);
 });
+
+it.each(["https://www.bridgeway.fit", "http://www.bridgeway.fit", "http://bridgeway.fit"])("sends %s to https on the main domain", async (from) => {
+  const r = await app.request(`${from}/plans?x=1`, {}, env);
+  expect(r.status).toBe(301);
+  expect(r.headers.get("Location")).toBe("https://bridgeway.fit/plans?x=1");
+});

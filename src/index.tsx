@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { csrf } from "hono/csrf";
 import { secureHeaders } from "hono/secure-headers";
+import { business } from "./config.ts";
 import { LEGAL_PATHS, AboutPage, ContactPage, FaqPage, ForPtsPage, HomePage, LegalPage, MessagePage, NotFoundPage } from "./views/site.tsx";
 import { pageInfo, type AppEnv } from "./context.ts";
 import { PlanPage, PlansPage, YourPlanPage } from "./views/plans.tsx";
@@ -27,6 +28,15 @@ app.use(async (c, next) => {
   await next();
   if (c.env.INDEXING !== "on" || /^\/(pt|client|your-plan)(\/|$)/.test(c.req.path)) c.header("X-Robots-Tag", "noindex");
   if (c.res.headers.get("Content-Type")?.startsWith("text/html")) c.header("Cache-Control", "no-store");
+});
+// One public address: www and plain http always go to https on the main domain.
+app.use(async (c, next) => {
+  const url = new URL(c.req.url);
+  const isWww = url.hostname === `www.${business.domain}`;
+  if (!isWww && !(url.hostname === business.domain && url.protocol === "http:")) return next();
+  url.hostname = business.domain;
+  url.protocol = "https:";
+  return c.redirect(url.toString(), 301);
 });
 app.use(csrf());
 // Choosing a plan only sets a cookie. Every other POST writes to D1. See docs/adr/0001.
