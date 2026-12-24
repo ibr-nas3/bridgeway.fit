@@ -1,3 +1,4 @@
+import { business } from "../config.ts";
 import { formatPence } from "../domain/money.ts";
 import { quotePlan, type Quote } from "../domain/pricing.ts";
 import type { ClientPlan, Pt } from "../domain/types.ts";
@@ -104,13 +105,13 @@ export function PlanPage({ page, plan, quote, asked }: { page: PageInfo; plan: C
                 <input id="quantity" name="quantity" type="number" min={plan.minQuantity} max={plan.maxQuantity} value={asked ?? quote.quantity} aria-describedby={`quantity-hint${error ? " quantity-error" : ""}`} aria-invalid={error ? "true" : undefined} />
               </div>
               <div class="actions"><button class="secondary">Update total</button>
-              <button formmethod="post" formaction="/your-plan" name="plan" value={`${plan.ptSlug}/${plan.slug}`}>Choose this plan</button></div>
+              <button formmethod="post" formaction="/your-plan" name="plan" value={`${plan.ptSlug}/${plan.slug}`}>See what I'd pay</button></div>
             </form>
           )}
           {!variable && (
             <form method="post" action="/your-plan">
               <input type="hidden" name="quantity" value={plan.minQuantity} />
-              <button name="plan" value={`${plan.ptSlug}/${plan.slug}`}>Choose this plan</button>
+              <button name="plan" value={`${plan.ptSlug}/${plan.slug}`}>See what I'd pay</button>
             </form>
           )}
         </div>
@@ -148,8 +149,9 @@ export function YourPlanPage({ page, chosen, problem }: { page: PageInfo; chosen
           </section>
           <section class="card plain opening" aria-labelledby="opening">
             <h2 id="opening">Sign-up is not open yet</h2>
-            <p>You can't buy a plan here yet. Questions about this one can go to:</p>
-            <EmailAddress />
+            <p>You can't buy a plan here yet. You can see what being on one is like.</p>
+            <a class="button" href="/client/example-a">Try an example plan</a>
+            {!business.email.isPlaceholder && <><p>Questions about this one can go to:</p><EmailAddress /></>}
           </section>
         </>
       )}
@@ -179,8 +181,8 @@ export function PlanBuilderPage({ page, plans, saved }: { page: PageInfo; plans:
     );
   };
   return (
-    <Layout page={page} title="Plan builder" description="Create, edit and archive the plans you offer clients." isPrivate area="pt">
-      <div class="title-row"><h1>Plan builder</h1><a class="button" href="/pt/plans/new">Create a plan</a></div>
+    <Layout page={page} title="Client plans" description="Create, edit and archive the plans you offer clients." isPrivate area="pt">
+      <div class="title-row"><h1>Client plans</h1><a class="button" href="/pt/plans/new">Create a client plan</a></div>
       <Saved message={saved && SAVED[saved]} />
       <p class="intro">You set your own prices. Bridgeway takes no percentage of them.</p>
       <h2>Active</h2>
@@ -191,10 +193,10 @@ export function PlanBuilderPage({ page, plans, saved }: { page: PageInfo; plans:
 }
 
 export function PlanFormPage({ page, state, planId }: { page: PageInfo; state: FormState; planId: string | null }) {
-  const title = planId ? "Edit plan" : "Create a plan";
+  const title = planId ? "Edit a client plan" : "Create a client plan";
   return (
     <Layout page={page} title={titled(state, title)} description="Set the sessions, price and joining fee for a client plan." isPrivate area="pt" narrow>
-      <p class="crumb"><a href="/pt/plans">Plan builder</a></p>
+      <p class="crumb"><a href="/pt/plans">Client plans</a></p>
       <h1>{title}</h1>
       <ErrorSummary errors={state.errors} />
       <WriteForm action={planId ? `/pt/plans/${planId}/edit` : "/pt/plans/new"} canWrite={page.canWrite}>

@@ -1,7 +1,7 @@
 import { progressOf, type PainPoint } from "../domain/progress.ts";
 import type { RehabDetail } from "../db/rehab.ts";
 
-const LEFT = 30, RIGHT = 440, TOP = 26, BOTTOM = 156;
+const LEFT = 30, RIGHT = 425, TOP = 26, BOTTOM = 156;
 const y = (pain: number) => BOTTOM - (pain / 10) * (BOTTOM - TOP);
 
 /** A curve that is level at every score, so it never rises or dips past what was logged. */

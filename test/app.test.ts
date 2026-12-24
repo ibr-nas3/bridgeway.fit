@@ -207,6 +207,35 @@ describe("rehab work", () => {
   });
 });
 
+describe("what each person sees first", () => {
+  const page = "/client/example-a";
+  it("tells a client at the top whether their PT has looked, and puts anything still waiting first", async () => {
+    await settle();
+    await post(`${page}/check-in/flare_up`, { pain: "7" });
+    const top = async () => (await text(get(page))).split("This week")[0]!;
+    expect(await top()).toContain("Your PT hasn't looked at this yet");
+    await reply("/pt/rehab/example-a/annotations", { exerciseId: "", body: "Rest today" }, await onScreen("/pt/rehab/example-a"));
+    expect(await top()).toContain("Your PT replied on");
+    expect(await top()).toContain("Reply to your flare-up");
+    await post(`${page}/check-in/symptoms`, { tags: "swelling" });
+    expect(await top()).toContain("Your PT hasn't looked at this yet");
+  });
+  it("shows the emergency wording before anything can be sent from the plan page", async () => {
+    const html = await (await get(page)).text();
+    const form = html.slice(html.indexOf('id="checkin"'));
+    expect(form.indexOf("Call 999")).toBeGreaterThan(-1);
+    expect(form.indexOf("Call 999")).toBeLessThan(form.indexOf("Send to my PT"));
+  });
+  it("starts a new client with scores, not a comparison with last time", async () => {
+    const r = await post("/pt/rehab/new", { clientLabel: "C9", title: "Back care", goal: "Garden for an hour", startDate: new Date().toISOString().slice(0, 10), sessionsPerWeek: "2", painCap: "3", checkInEveryDays: "7", methods: "pulse" });
+    const id = r.headers.get("Location")!.match(/rehab\/([^?#]+)/)![1];
+    const plan = await text(get(`/client/${id}`));
+    expect(plan).toContain("Your first check-in");
+    expect(plan).not.toContain("Pain compared with last time");
+    expect(await text(get("/pt"))).toContain("Back care, week 1, not active Needs exercises");
+  });
+});
+
 describe("replies", () => {
   const note = { exerciseId: "", body: "Thanks for telling me" };
   const page = "/pt/rehab/example-a";
@@ -259,6 +288,36 @@ describe("replies", () => {
     expect(await todayRow("Example client A")).toContain("Left a note");
     await post(`${page}/annotations`, { ...note, body: "Unrelated" });
     expect(await todayRow("Example client A")).toContain("Left a note");
+  });
+  it("gives each waiting check-in its own reply, which clears that one and names the rest", async () => {
+    await settle();
+    await post("/client/example-a/check-in/flare_up", { pain: "7" });
+    await post("/client/example-a/check-in/pulse", { pain: "same", effort: "right", ready: "yes", note: "Can I do Saturday?" });
+    const html = await (await get(page)).text();
+    expect(html.match(/<details class="reply"/g)).toHaveLength(2);
+    expect(html.match(/<details class="reply" name="reply" open/g)).toHaveLength(1);
+    const flare = (await first<{ id: string }>("SELECT id FROM check_ins WHERE rehab_plan_id = 'example-a' AND looked_at IS NULL AND method = ?", "flare_up"))!;
+    const r = await post(`${page}/annotations`, { ...note, open: flare.id, save: "reply" });
+    expect(await todayRow("Example client A")).toContain("Left a note");
+    expect(await text(get(r.headers.get("location")!.split("#")[0]!))).toContain("1 more waiting here");
+  });
+  it("keeps the PT's words under the check-in they were for when a reply cannot be saved", async () => {
+    await settle();
+    await post("/client/example-a/check-in/flare_up", { pain: "7" });
+    await post("/client/example-a/check-in/pulse", { pain: "same", effort: "right", ready: "yes", note: "Can I do Saturday?" });
+    const second = (await first<{ id: string }>("SELECT id FROM check_ins WHERE rehab_plan_id = 'example-a' AND looked_at IS NULL AND method = ?", "pulse"))!;
+    const r = await post(`${page}/annotations`, { exerciseId: "", body: "x".repeat(501), open: second.id, save: "reply" });
+    expect(r.status).toBe(422);
+    const [, opened] = (await r.text()).split('<details class="reply" name="reply" open');
+    expect(opened!.split("</details>")[0]).toContain("x".repeat(501));
+    expect(opened!.split("</details>")[0]).toContain(`value="${second.id}"`);
+  });
+  it("says who is next once a client has been dealt with", async () => {
+    await settle();
+    await post("/client/example-b/check-in/flare_up", { pain: "7" });
+    await post("/client/example-a/check-in/flare_up", { pain: "7" });
+    await reply(`${page}/annotations`, note, await onScreen(page));
+    expect(await text(get(`${page}?saved=reply`))).toContain("Next: Example client B, flare-up, pain 7");
   });
   it("tells a client who refreshes their receipt what has happened since", async () => {
     await settle();

@@ -30,21 +30,22 @@ const toCheckIn = (c: CheckInRow, plan: RehabPlan): CheckIn => ({
 
 const daysBefore = (now: Date, days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
 
-export interface ClientRecord { plan: RehabPlan; checkIns: CheckIn[]; lastHeardAt: string | null }
+export interface ClientRecord { plan: RehabPlan; checkIns: CheckIn[]; lastHeardAt: string | null; hasExercises: boolean }
 /** Every rehab plan a PT has, with the last 60 days of check-ins and anything older still waiting for the PT. */
 export async function listClients(db: D1Database, ptId: string, now: Date): Promise<ClientRecord[]> {
   const since = daysBefore(now, 60);
   const mine = "rehab_plan_id IN (SELECT id FROM rehab_plans WHERE pt_id = ? AND archived_at IS NULL)";
   const [plans, recent, waiting] = await db.batch([
-    db.prepare(`SELECT r.*, (SELECT MAX(logged_at) FROM check_ins WHERE rehab_plan_id = r.id) AS last_heard_at
+    db.prepare(`SELECT r.*, (SELECT MAX(logged_at) FROM check_ins WHERE rehab_plan_id = r.id) AS last_heard_at,
+        EXISTS (SELECT 1 FROM rehab_exercises WHERE rehab_plan_id = r.id AND status <> 'removed') AS has_exercises
       FROM rehab_plans r WHERE pt_id = ?`).bind(ptId),
     db.prepare(`SELECT * FROM check_ins WHERE ${mine} AND logged_at > ?`).bind(ptId, since),
     db.prepare(`SELECT * FROM check_ins WHERE ${mine} AND looked_at IS NULL AND needs_look = 1 AND logged_at <= ?`).bind(ptId, since),
   ]);
   const byPlan = Map.groupBy([...recent!.results, ...waiting!.results] as CheckInRow[], (c) => c.rehab_plan_id);
-  return (plans!.results as (RehabRow & { last_heard_at: string | null })[])
-    .map((r) => ({ plan: toRehab(r), lastHeardAt: r.last_heard_at }))
-    .map(({ plan, lastHeardAt }) => ({ plan, lastHeardAt, checkIns: (byPlan.get(plan.id) ?? []).map((c) => toCheckIn(c, plan)) }))
+  return (plans!.results as (RehabRow & { last_heard_at: string | null; has_exercises: number })[])
+    .map((r) => ({ plan: toRehab(r), lastHeardAt: r.last_heard_at, hasExercises: r.has_exercises === 1 }))
+    .map(({ plan, ...rest }) => ({ plan, ...rest, checkIns: (byPlan.get(plan.id) ?? []).map((c) => toCheckIn(c, plan)) }))
     .sort((a, b) => a.plan.clientLabel.localeCompare(b.plan.clientLabel, "en-GB", { numeric: true }) || a.plan.id.localeCompare(b.plan.id));
 }
 

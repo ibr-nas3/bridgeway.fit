@@ -1,7 +1,6 @@
 /* Colours are in theme.css. Other sets: docs/design/palettes */
 @font-face { font-family: Figtree; src: url("/fonts/figtree.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
-@font-face { font-family: Newsreader; src: url("/fonts/newsreader.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-:root { --serif: Newsreader, Georgia, serif; --r: 20px; --shadow: 0 1px 2px rgb(30 60 60 / .05), 0 18px 40px -24px rgb(30 60 60 / .28); }
+:root { --r: 20px; --shadow: 0 1px 2px rgb(30 60 60 / .05), 0 18px 40px -24px rgb(30 60 60 / .28); }
 *, *::before, *::after { box-sizing: border-box; min-width: 0; }
 html { -webkit-text-size-adjust: 100%; scroll-padding-top: 1rem; }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
