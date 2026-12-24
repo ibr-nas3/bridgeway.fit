@@ -49,10 +49,10 @@ app.use(async (c, next) => {
 
 app.get("/", async (c) => {
   const pt = (await listPts(c.env.DB)).find((p) => p.isExample);
-  const [plans, rehab] = pt ? await Promise.all([listPlans(c.env.DB, pt.id), listRehabPlans(c.env.DB, pt.id)]) : [[], []];
+  const rehab = pt ? await listRehabPlans(c.env.DB, pt.id) : [];
   const first = rehab.find((r) => r.isExample && !r.archivedAt);
   const example = first ? await getRehabDetail(c.env.DB, first.id) : null;
-  return c.html(<HomePage page={pageInfo(c)} plans={plans.filter((p) => !p.archivedAt)} example={example} />);
+  return c.html(<HomePage page={pageInfo(c)} example={example} now={new Date()} />);
 });
 
 app.get("/plans", async (c) => {

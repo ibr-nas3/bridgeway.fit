@@ -113,6 +113,14 @@ describe("rehab work", () => {
     expect(await env.DB.prepare("SELECT logged_at FROM weekly_annotations WHERE id = 'example-a-a0'").first()).toEqual(before);
     expect(await text(get("/pt/rehab/example-a"))).toContain("Edited");
   });
+  it("shows the client the newest note first, even when a later week already has one", async () => {
+    await post("/pt/rehab/example-a/annotations", { week: "8", kind: "general", exerciseId: "", body: "Written ahead" });
+    await new Promise((done) => setTimeout(done, 5));
+    await post("/pt/rehab/example-a/annotations", { week: "5", kind: "general", exerciseId: "", body: "Urgent today" });
+    const page = await text(get("/client/example-a"));
+    expect(page.indexOf("Urgent today")).toBeGreaterThan(-1);
+    expect(page.indexOf("Urgent today")).toBeLessThan(page.indexOf("Written ahead"));
+  });
   it("rejects a bad annotation, or one for another plan's exercise", async () => {
     const before = await count("weekly_annotations");
     expect((await post("/pt/rehab/example-a/annotations", { week: "1", kind: "swap", exerciseId: "example-b-x0", body: "x" })).status).toBe(422);

@@ -42,7 +42,7 @@ function Details({ plan, quote }: { plan: ClientPlan; quote: Quote }) {
 export function PlanCompare({ plans, level = 3 }: { plans: ClientPlan[]; level?: 2 | 3 }) {
   const H = `h${level}` as "h2" | "h3";
   return (
-    <ul class="plan-compare">
+    <ul class="plan-compare" role="list">
       {plans.map((plan) => {
         const result = quotePlan(plan, plan.minQuantity, plans);
         if (!result.ok) return null;
@@ -173,8 +173,8 @@ export function PlanBuilderPage({ page, plans }: { page: PageInfo; plans: Client
       <div class="title-row"><h1>Plan builder</h1><a class="button" href="/pt/plans/new">Create a plan</a></div>
       <p class="intro">You set your own prices. Bridgeway takes no percentage of them.</p>
       <h2>Active</h2>
-      {active.length ? <ul class="rows">{active.map((plan) => <Row plan={plan} />)}</ul> : <p>No active plans. Clients see a plan as soon as you create it.</p>}
-      {archived.length > 0 && <><h2>Archived</h2><p>Clients cannot see or choose these.</p><ul class="rows">{archived.map((plan) => <Row plan={plan} />)}</ul></>}
+      {active.length ? <ul class="rows" role="list">{active.map((plan) => <Row plan={plan} />)}</ul> : <p>No active plans. Clients see a plan as soon as you create it.</p>}
+      {archived.length > 0 && <><h2>Archived</h2><p>Clients cannot see or choose these.</p><ul class="rows" role="list">{archived.map((plan) => <Row plan={plan} />)}</ul></>}
     </Layout>
   );
 }

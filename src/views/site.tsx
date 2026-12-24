@@ -2,11 +2,10 @@ import type { Child } from "hono/jsx";
 import { business, platformBilling, team } from "../config.ts";
 import { compareTiers } from "../domain/billing.ts";
 import { formatPence } from "../domain/money.ts";
-import type { ClientPlan } from "../domain/types.ts";
-import type { RehabDetail } from "../db/rehab.ts";
+import { newestNotes, type RehabDetail } from "../db/rehab.ts";
 import { ExampleTag, Hours, Layout, Phone, Placeholder, type PageInfo } from "./layout.tsx";
-import { PlanCompare } from "./plans.tsx";
-import { WeekLog } from "./rehab.tsx";
+import { ProgressView } from "./progress.tsx";
+import { GardenScene, GrandchildScene, StairsScene } from "./scenes.tsx";
 
 const { overageBlock, tiers, annualMonthsCharged, activeWindowDays, graceDays, onboardingFeePence } = platformBilling;
 
@@ -18,43 +17,69 @@ const organisation = (origin: string) => ({
   },
 });
 
-export function HomePage({ page, plans, example }: { page: PageInfo; plans: ClientPlan[]; example: RehabDetail | null }) {
-  const weeks = example ? [...new Set(example.annotations.map((a) => a.week))].slice(0, 2) : [];
+export function HomePage({ page, example, now }: { page: PageInfo; example: RehabDetail | null; now: Date }) {
+  const note = example && newestNotes(example.annotations)[0];
+  const lowest = Math.min(...tiers.map((t) => t.monthlyPence));
   return (
-    <Layout page={page} title={business.name} description="Rehab plans from personal trainers, with weekly annotations and simple check-ins." structuredData={organisation(page.origin)}>
+    <Layout page={page} title={business.name} description="See how rehab clients are doing between sessions and adjust their plans week by week, for one flat fee." structuredData={organisation(page.origin)}>
       <div class="hero">
         <div>
-          <h1>Rehab plans, adjusted week by week</h1>
-          <p class="intro">Your PT sets the plan. You log how it goes. They change it when something changes.</p>
-          <div class="actions"><a class="button" href="/plans">Compare client plans</a><a class="button secondary" href="/for-pts">I'm a PT</a></div>
+          <h1>Look after every client between sessions, without the admin</h1>
+          <p class="intro">See check-ins, adjust rehab plans week by week and pay one flat fee. We take no cut of what you charge.</p>
+          <div class="actions"><a class="button" href="/pt">Try the example workspace</a><a class="button secondary" href="/contact">Contact us</a></div>
+          <p class="hero-client">Here as a client? <a href="#clients">See how it works for you</a></p>
         </div>
-        {example && (
-          <section class="hero-log" aria-labelledby="hero-log">
-            <h2 id="hero-log">{example.plan.title} <ExampleTag /></h2>
-            <WeekLog detail={example} weeks={weeks} />
-          </section>
-        )}
+        <div class="hero-art">
+          <StairsScene />
+          {example && (
+            <section class="card" aria-labelledby="hero-card">
+              <h2 id="hero-card">{example.plan.title} <ExampleTag /></h2>
+              <ProgressView detail={example} now={now} />
+              {note && <div class="pt-note"><p><b>PT's note, week {note.week}</b></p><p>{note.body}</p></div>}
+            </section>
+          )}
+        </div>
       </div>
-      <section aria-labelledby="how"><h2 id="how">How it works</h2>
-        <ol class="steps">
-          <li><h3>Choose a client plan</h3><p>Compare sessions, the price per session and the first payment.</p></li>
-          <li><h3>Follow your rehab plan</h3><p>Your PT sets exercises, a goal and a pain cap.</p></li>
-          <li><h3>Check in</h3><p>Answer five short questions, tap a quick pulse, tag symptoms or flag a flare-up.</p></li>
-          <li><h3>See what changes</h3><p>Your PT annotates the week with a new tempo, an exercise swap or a lighter schedule.</p></li>
+      <section class="band" aria-label="Our mission">
+        <p class="mission">{business.mission.lead}</p>
+        <p class="intro">{business.mission.rest}</p>
+      </section>
+      <section aria-labelledby="how"><h2 id="how">How a week works</h2>
+        <ol class="steps" role="list">
+          <li><h3>Your client checks in</h3><p>Five short questions, three quick taps, or a flare-up flag when something isn't right.</p></li>
+          <li><h3>You see what matters</h3><p>Pain above your cap, worrying symptoms and missed work are marked for review.</p></li>
+          <li><h3>You adjust the plan</h3><p>Change the tempo, swap an exercise or ease the schedule. Your client sees your note.</p></li>
         </ol>
       </section>
-      <section aria-labelledby="for-pts"><h2 id="for-pts">For PTs</h2>
-        <div class="two">
-          <div><h3>Annotate the plan</h3><p>Write notes against a week or a single exercise. Check-ins sit beside them, and anything above your pain cap is marked for review.</p><p><a href="/pt/rehab">See the rehab workspace</a></p></div>
-          <div><h3>Set your own prices</h3><p>Create monthly, yearly or pay-as-you-go plans. Bridgeway charges a flat fee and takes no percentage.</p><p><a href="/for-pts">See platform pricing</a></p></div>
-        </div>
+      <section aria-labelledby="for-pts"><h2 id="for-pts">Made for PTs working alone or in small teams</h2>
+        <ul class="benefits" role="list">
+          <li><h3>Both sides on one page</h3><p>Check-ins sit beside your notes, week by week, so you can see what you changed and what happened next.</p></li>
+          <li><h3>Your prices, your clients</h3><p>Set up monthly, yearly or pay-as-you-go plans at prices you choose.</p></li>
+          <li><h3>Room for a busy spell</h3><p>If you go over your plan cap, nothing is restricted for {graceDays} days. Clients can always check in.</p></li>
+        </ul>
+        <p><a href="/pt/rehab">See the rehab workspace</a></p>
       </section>
-      {plans.length > 0 && (
-        <section aria-labelledby="sample"><h2 id="sample">Sample client plans <ExampleTag /></h2>
-          <PlanCompare plans={plans} />
-          <p><a class="button" href="/plans">Compare client plans</a></p>
-        </section>
-      )}
+      <section class="for-clients" aria-labelledby="clients">
+        <div>
+          <h2 id="clients">Recovery is easier with someone beside you</h2>
+          <p class="intro">Back to the stairs, the garden or picking up the grandchildren. Your PT sets a plan around your goal.</p>
+          <p>Tell them how each week goes, and they change the plan when you need it. You don't have to be a gym person.</p>
+          <p><a class="button secondary" href="/plans">Compare client plans</a></p>
+        </div>
+        <div class="scenes"><GardenScene /><GrandchildScene /></div>
+      </section>
+      <section class="price-line" aria-labelledby="price">
+        <div>
+          <h2 id="price">One flat fee, from {formatPence(lowest)} a month {platformBilling.arePlaceholders && <span class="tag">Placeholder price</span>}</h2>
+          <p>Based on your PT seats and active rehab plans, with no percentage of what you charge. Platform sign-up is not open yet.</p>
+        </div>
+        <a class="button secondary" href="/for-pts">See platform pricing</a>
+      </section>
+      <section class="band closing" aria-labelledby="closing">
+        <h2 id="closing">See what a client's week looks like</h2>
+        <p>The workspace is open to explore with example data. No account needed.</p>
+        <p><a class="button" href="/pt">Try the example workspace</a></p>
+      </section>
     </Layout>
   );
 }
@@ -81,8 +106,8 @@ export function ForPtsPage({ page, estimate }: { page: PageInfo; estimate: Estim
       </table>
       <ul>
         <li>Optional extra block of {overageBlock.plans} active rehab plans: {formatPence(overageBlock.monthlyPence)} a month. Never added automatically.</li>
-        <li>Annual billing charges {annualMonthsCharged} months for 12.</li>
-        <li>One-off onboarding and data migration: {formatPence(onboardingFeePence)}.</li>
+        <li>With annual billing you pay for {annualMonthsCharged} months and get 12.</li>
+        <li>One-off onboarding and data migration: {onboardingFeePence ? formatPence(onboardingFeePence) : "free"}.</li>
       </ul>
 
       <section aria-labelledby="estimate"><h2 id="estimate">Estimate your cost</h2>
@@ -118,13 +143,14 @@ export function ForPtsPage({ page, estimate }: { page: PageInfo; estimate: Estim
 export const AboutPage = ({ page }: { page: PageInfo }) => (
   <Layout page={page} title="About" description="What Bridgeway does for rehab clients and personal trainers.">
     <h1>About {business.name}</h1>
-    <p class="intro">{business.name} is a platform for rehab personal trainers and their clients.</p>
+    <p class="mission small">{business.mission.lead}</p>
+    <p class="intro">{business.mission.rest}</p>
     <h2>For clients</h2>
     <p>You get one place for your exercises, your PT's notes and your check-ins. It suits people returning from injury, people with busy weeks and people new to exercise.</p>
     <h2>For PTs</h2>
     <p>You set your own client plans and prices, and pay a flat fee by seat and active rehab plans. <a href="/for-pts">See platform pricing</a>.</p>
     <h2>Trainers and clinicians</h2>
-    <ul class="team">{team.map((p) => (
+    <ul class="team" role="list">{team.map((p) => (
       <li><div class="photo" role="img" aria-label="Photo placeholder">Photo to be added</div><p><Placeholder>{p.name}</Placeholder></p><p>{p.role}</p><p>{p.qualifications}</p></li>
     ))}</ul>
   </Layout>

@@ -8,6 +8,10 @@ import type { Cadence, CheckInMethod, AnnotationKind } from "./domain/types.ts";
 export const business = {
   name: "Bridgeway",
   description: "A platform for rehab personal trainers and their clients.",
+  mission: {
+    lead: "Too many people are left to recover alone.",
+    rest: "Bridgeway makes it easier to reach a professional who knows your plan, notices how you're doing and changes it when you need them to.",
+  },
   domain: "bridgeway.fit",
   locale: "en-GB",
   currency: "GBP",
@@ -88,7 +92,7 @@ export const samplePt = {
       startedDaysAgo: 31, sessionsPerWeek: 3, painCap: 4, checkInEveryDays: 7,
       methods: ["questionnaire", "pulse", "symptoms", "flare_up"],
       exercises: [
-        { name: "Sit to stand", sets: 3, reps: "8", tempo: "3 seconds down" },
+        { name: "Sit to stand", sets: 3, reps: "8", tempo: "4 seconds down" },
         { name: "Step-up, low step", sets: 3, reps: "6 each side", tempo: "2 up, 2 down" },
         { name: "Heel raise", sets: 2, reps: "12", tempo: "" },
       ],

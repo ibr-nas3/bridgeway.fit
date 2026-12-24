@@ -10,7 +10,7 @@ interface LayoutProps {
   isPrivate?: boolean; structuredData?: object; area?: "pt";
 }
 
-const NAV = [["/plans", "Client plans"], ["/for-pts", "For PTs"], ["/about", "About"], ["/faq", "FAQ"], ["/contact", "Contact"]] as const;
+const NAV = [["/for-pts", "For PTs"], ["/plans", "Client plans"], ["/about", "About"], ["/faq", "FAQ"], ["/contact", "Contact"]] as const;
 const PT_NAV = [["/pt", "Caseload"], ["/pt/plans", "Plan builder"], ["/pt/rehab", "Rehab plans"]] as const;
 
 export function Layout({ page, title, description, children, isPrivate, structuredData, area }: LayoutProps) {
@@ -37,9 +37,10 @@ export function Layout({ page, title, description, children, isPrivate, structur
           <meta property="og:image" content={`${page.origin}/og.png`} />
           <meta property="og:image:alt" content="Bridgeway: rehab plans, adjusted week by week" />
           <meta name="twitter:card" content="summary_large_image" />
-          <meta name="theme-color" content="#123f45" />
+          <meta name="theme-color" content="#1f4a3d" />
           <link rel="icon" href="/icon.svg" type="image/svg+xml" />
           <link rel="preload" href="/fonts/hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin="" />
+          <link rel="stylesheet" href="/theme.css" />
           <link rel="stylesheet" href="/styles.css" />
           {structuredData && <script type="application/ld+json">{raw(JSON.stringify(structuredData).replaceAll("<", "\\u003c"))}</script>}
         </head>

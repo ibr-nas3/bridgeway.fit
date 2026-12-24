@@ -1,0 +1,19 @@
+/* Coast: Soft white, deep blue, sunny yellow. Fresh and optimistic. */
+:root {
+  --ground: #f3f7fa;
+  --paper: #ffffff;
+  --ink: #1a2e44;
+  --quiet: #4d6175;
+  --deep: #1d4468;
+  --on-deep: #ffffff;
+  --accent: #f7c548;
+  --on-accent: #2b2105;
+  --accent-wash: #fff3cf;
+  --line: #cbd8e3;
+  --control: #66798a;
+  --link: #1a5687;
+  --pt: #6d3f73;
+  --pt-wash: #f6eff7;
+  --alert: #a12c1d;
+  --notice: #fff0c7;
+}

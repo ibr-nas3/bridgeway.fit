@@ -17,6 +17,10 @@ npm run dev          # http://localhost:8787, with writes switched on
 
 Business details, the example PT and platform tiers are in `src/config.ts`. Run the seed again after changing the example PT. Seeding resets only the example PT's rows.
 
+## Change the colours
+
+Colours live in `public/theme.css`. Copy another set over it, such as `cp docs/design/palettes/2-coast.css public/theme.css`. Open `docs/design/colour-options.html` to compare them. The icon, share image and browser bar colour (`src/views/layout.tsx`) are set separately.
+
 ## Deploy
 
 `scripts/remote.sh` takes the API token from Infisical (project "bridgeway fit", `prod`) for one command at a time.

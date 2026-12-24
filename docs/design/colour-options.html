@@ -1,0 +1,22 @@
+<!doctype html><html lang="en-GB"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Bridgeway colour options</title>
+<link id="theme" rel="stylesheet" href="palettes/1-harbour.css"><style>
+@font-face{font-family:H;src:url(../../public/fonts/hyperlegible-next.woff2);font-weight:200 800}
+*{box-sizing:border-box}body{margin:0;background:var(--ground);color:var(--ink);font:400 1.0625rem/1.55 H,system-ui,sans-serif}
+.w{width:min(100% - 2rem,68rem);margin:auto}.bar{background:#222;color:#fff;padding:.6rem 0;position:sticky;top:0;z-index:1}.bar .w{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.bar button{font:inherit;border:1px solid #888;background:#333;color:#fff;border-radius:6px;padding:.35rem .8rem;cursor:pointer}.bar button[aria-pressed=true]{background:#fff;color:#111}
+header{background:var(--deep);color:var(--on-deep);padding:1rem 0;font-weight:700;font-size:1.3rem}
+.hero{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));gap:3rem;padding:3.5rem 0;align-items:center}
+h1{font-size:clamp(2.1rem,5vw,3.2rem);line-height:1.1;margin:0 0 1rem;text-wrap:balance}h2{margin:0 0 .5rem;font-size:1.25rem}p{margin:0 0 1rem}
+.b{display:inline-block;padding:.75rem 1.25rem;border-radius:10px;font-weight:700;background:var(--accent);color:var(--on-accent);margin:.25rem .5rem .25rem 0}.b.s{background:none;color:var(--ink);box-shadow:inset 0 0 0 2px var(--control)}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:1.5rem}svg{width:100%;display:block}text{font:15px H,sans-serif;fill:var(--quiet)}
+.pt{background:var(--pt-wash);color:var(--ink);border-radius:10px;padding:.8rem 1rem;margin:1rem 0 0}.pt b{color:var(--pt)}.rv{color:var(--alert);font-weight:700}a{color:var(--link)}
+.m{background:var(--deep);color:var(--on-deep);padding:3.5rem 0;font-size:clamp(1.6rem,4vw,2.4rem);font-weight:700;line-height:1.2}.c{background:var(--accent-wash)}.q{color:var(--quiet)}
+</style><div class="bar"><div class="w"><span>Colours:</span><button data-f="1-harbour">Harbour</button><button data-f="2-coast">Coast</button><button data-f="3-clay">Clay</button><button data-f="4-meadow">Meadow</button><button data-f="0-original">Original</button></div></div>
+<header><div class="w">Bridgeway</div></header>
+<div class="w hero"><div><h1>Look after every client between sessions, without the admin.</h1><p>See check-ins, adjust plans week by week and pay one flat fee. We take no cut of what you charge.</p><span class="b">Try the example workspace</span><span class="b s">Contact us</span></div>
+<div class="card"><h2>Knee strength and stairs</h2><p class="q">Example data. Pain down from 4 to 2 since week 2.</p>
+<svg viewBox="0 0 400 170" role="img" aria-label="Example pain scores by week: 3, 4, 3, 2, with a pain cap of 4"><line x1="30" x2="390" y1="40" y2="40" stroke="var(--control)" stroke-width="2" stroke-dasharray="6 5"/><text x="30" y="28">Pain cap 4</text><path d="M50 70L155 40L260 70L365 100" fill="none" stroke="var(--deep)" stroke-width="4" stroke-linejoin="round"/><g fill="var(--accent)" stroke="var(--deep)" stroke-width="3"><circle cx="50" cy="70" r="8"/><circle cx="155" cy="40" r="8"/><circle cx="260" cy="70" r="8"/><circle cx="365" cy="100" r="8"/></g><text x="25" y="155">Week 1</text><text x="130" y="155">Week 2</text><text x="235" y="155">Week 3</text><text x="340" y="155">Week 4</text></svg>
+<p class="pt"><b>Note from your PT</b><br>Bring step-ups back at half the reps, holding the rail.</p></div></div>
+<div class="m"><div class="w">Too many people are left to recover alone.</div></div>
+<div class="w hero"><div><h2>Recovery is easier with someone beside you.</h2><p>Your PT sees how each week goes and changes the plan when you need it. <a href="#">See how it works</a></p></div><div class="card c"><h2>How did today feel?</h2><p>Less pain, about right, ready for the next one.</p><p class="rv">Review: Sharp pain</p></div></div>
+<script>const bs=[...document.querySelectorAll("[data-f]")];function go(f){theme.href=`palettes/${f}.css`;bs.forEach(b=>b.setAttribute("aria-pressed",b.dataset.f===f))}bs.forEach(b=>b.onclick=()=>{location.hash=b.dataset.f;go(b.dataset.f)});go(bs.some(b=>b.dataset.f===location.hash.slice(1))?location.hash.slice(1):"1-harbour")</script></html>

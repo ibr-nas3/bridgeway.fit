@@ -1,13 +1,14 @@
 import { platformBilling } from "../config.ts";
 import type { CaseloadStatus } from "../domain/caseload.ts";
 import { activePlanCap, compareTiers, findTier, platformBill } from "../domain/billing.ts";
-import { addDays, formatDate, weekOf } from "../domain/dates.ts";
+import { addDays, formatDate, ukDay, weekOf } from "../domain/dates.ts";
 import { formatPence } from "../domain/money.ts";
-import type { AnnotationKind, CheckIn, CheckInMethod, Entitlement, Exercise, Pt, RehabPlan } from "../domain/types.ts";
+import type { Annotation, AnnotationKind, CheckIn, CheckInMethod, Entitlement, Exercise, Pt, RehabPlan } from "../domain/types.ts";
 import { PULSE, SYMPTOMS } from "../domain/validation.ts";
-import type { RehabDetail } from "../db/rehab.ts";
+import { newestNotes, type RehabDetail } from "../db/rehab.ts";
 import { Choices, ErrorSummary, Field, numbers, Select, WriteForm, type FormState } from "./forms.tsx";
 import { ExampleTag, Layout, type PageInfo } from "./layout.tsx";
+import { ProgressView } from "./progress.tsx";
 
 export const KIND_NAME: Record<AnnotationKind, string> = {
   pain_cap: "Pain cap", tempo: "Tempo", swap: "Exercise swap", schedule: "Schedule", flare_up: "Flare-up", general: "General",
@@ -17,9 +18,9 @@ export const METHOD_NAME: Record<CheckInMethod, string> = {
 };
 const METHOD_ABOUT: Record<CheckInMethod, string> = {
   questionnaire: "Five questions on pain, effort, completion, fatigue and confidence.",
-  pulse: "Three taps.",
+  pulse: "Three quick questions.",
   symptoms: "Tag what you noticed after a session.",
-  flare_up: "Tell your PT that symptoms have risen.",
+  flare_up: "Tell your PT if things have got worse.",
 };
 const optionPairs = (o: Record<string, string>) => Object.entries(o);
 
@@ -52,17 +53,16 @@ export function reviewReasons(c: CheckIn, plan: RehabPlan): string[] {
 }
 
 /** Client check-ins on one side, the PT's annotations on the other, joined by week. */
-export function WeekLog({ detail, weeks, editable, level = 3 }: { detail: RehabDetail; weeks: number[]; editable?: boolean; level?: 3 | 4 }) {
+export function WeekLog({ detail, weeks, editable }: { detail: RehabDetail; weeks: number[]; editable?: boolean }) {
   const { plan, exercises, annotations, checkIns } = detail;
-  const H = `h${level}` as "h3" | "h4";
   return (
-    <ol class="week-log" reversed>
+    <ol class="week-log" role="list" reversed>
       {weeks.map((week) => {
         const logged = checkIns.filter((c) => weekOf(plan.startDate, new Date(c.loggedAt)) === week);
         const changed = annotations.filter((a) => a.week === week);
         return (
           <li>
-            <H class="week">Week {week}</H>
+            <h3 class="week">Week {week}</h3>
             <div class="side client">
               <p class="side-name">Client logged</p>
               {logged.length === 0 && <p class="quiet">Nothing logged</p>}
@@ -150,7 +150,7 @@ export function CaseloadPage({ page, pt, entitlement, status, rows }: { page: Pa
           <h2 id="active-h">{status.activeCount} of {status.cap} active rehab plans</h2>
           <progress max={status.cap} value={Math.min(status.activeCount, status.cap)} aria-labelledby="active-h" />
           <p>A plan is active when it is not archived and had an annotation or check-in in the last {platformBilling.activeWindowDays} days.</p>
-          <ul class="plain">{rows.map(({ plan, active }) => <li><a href={`/pt/rehab/${plan.id}`}>{plan.clientLabel}: {plan.title}</a> <span class="state">{plan.archivedAt ? "Archived" : active ? "Active" : "Not active"}</span></li>)}</ul>
+          <ul class="plain" role="list">{rows.map(({ plan, active }) => <li><a href={`/pt/rehab/${plan.id}`}>{plan.clientLabel}: {plan.title}</a> <span class="state">{plan.archivedAt ? "Archived" : active ? "Active" : "Not active"}</span></li>)}</ul>
           <p><a href="/pt/rehab">All rehab plans</a></p>
         </section>
         <section class="panel" aria-labelledby="tier-h">
@@ -175,7 +175,7 @@ export function RehabListPage({ page, rows, status, canStart }: { page: PageInfo
       <div class="title-row"><h1>Rehab plans</h1>{canStart && <a class="button" href="/pt/rehab/new">Create a rehab plan</a>}</div>
       <CaseloadNotice status={status} />
       {rows.length === 0 && <p>No rehab plans yet.</p>}
-      <ul class="rows">
+      <ul class="rows" role="list">
         {rows.map(({ plan, active }) => (
           <li>
             <div>
@@ -235,12 +235,13 @@ export function RehabPage({ page, detail, now, edit, status, annotation, exercis
         <PlanFacts plan={plan} />
         <div class="panel">
           <h2>Check-ins</h2>
-          <p>{edit === "archived" ? "Closed." : `Next regular check-in: ${formatDate(due)}.`}</p>
+          <p>{edit === "archived" ? "Closed." : ukDay(new Date(due)) < ukDay(now) ? `Regular check-in overdue since ${formatDate(due)}.` : `Next regular check-in: ${formatDate(due)}.`}</p>
           <ul>{plan.methods.map((m) => <li>{METHOD_NAME[m]}</li>)}</ul>
           <p><a href={`/client/${plan.id}`}>Open the client's view</a></p>
           {edit === "ok" && <p><a href={`${base}/edit`}>Edit plan and check-in methods</a></p>}
         </div>
       </div>
+      <section class="card pt-progress" aria-labelledby="progress"><h2 id="progress">Progress</h2><ProgressView detail={detail} now={now} /></section>
       <section aria-labelledby="exercises"><h2 id="exercises">Exercises</h2>
         <ExerciseTable exercises={detail.exercises} editBase={edit === "ok" ? `${base}/exercises` : undefined} />
         {edit === "ok" && (
@@ -314,28 +315,40 @@ const Urgent = () => (
   <p class="notice">Check-ins are not monitored around the clock. Call 999 in an emergency, or use NHS 111 for urgent medical help.</p>
 );
 
+const NoteEntry = ({ note }: { note: Annotation }) => <div class="entry"><p><b>Week {note.week}. {KIND_NAME[note.kind]}</b></p><p>{note.body}</p></div>;
+
 export function ClientPage({ page, detail, now, saved }: { page: PageInfo; detail: RehabDetail; now: Date; saved: boolean }) {
   const { plan } = detail;
-  const week = weekOf(plan.startDate, now);
-  const latest = detail.annotations.slice(0, 3);
+  const [latest, ...earlier] = newestNotes(detail.annotations);
+  const notStarted = plan.startDate > ukDay(now);
+  const checkIn = (m: CheckInMethod) => `/client/${plan.id}/check-in/${m}`;
+  const quick = plan.methods.filter((m) => m !== "questionnaire");
   return (
-    <Layout page={page} title="Your rehab plan" description="Your exercises, notes from your PT and check-ins." isPrivate>
+    <Layout page={page} title="Your rehab plan" description="Your progress, exercises, notes from your PT and check-ins." isPrivate>
       {saved && <p class="notice" role="status">Saved. Your PT can see your check-in.</p>}
       <h1>{plan.title}</h1>
-      <p class="intro">Week {week} {plan.isExample && <ExampleTag />}</p>
+      <p class="intro">{notStarted ? `Starts ${formatDate(plan.startDate)}` : `Week ${weekOf(plan.startDate, plan.archivedAt ? new Date(plan.archivedAt) : now)}`} {plan.isExample && <ExampleTag />}</p>
       {plan.archivedAt && <p class="notice">This plan has been archived. You can still read it.</p>}
-      <PlanFacts plan={plan} />
-      <section aria-labelledby="ex"><h2 id="ex">Your exercises</h2><ExerciseTable exercises={detail.exercises} /></section>
-      <section class="notes" aria-labelledby="notes"><h2 id="notes">Latest notes from your PT</h2>
-        {latest.length === 0 && <p>No notes yet.</p>}
-        {latest.map((a) => <div class="entry"><p><b>Week {a.week}. {KIND_NAME[a.kind]}</b></p><p>{a.body}</p></div>)}
+      <div class="client-top">
+        <section class="card" aria-labelledby="progress"><h2 id="progress">Your progress</h2><ProgressView detail={detail} now={now} /></section>
+        {!plan.archivedAt && (
+          <section class="card check-in" aria-labelledby="checkin"><h2 id="checkin">How is it going?</h2>
+            <p>{METHOD_ABOUT.questionnaire}</p>
+            <a class="button big" href={checkIn("questionnaire")}>Check in</a>
+            {quick.length > 0 && <ul class="quick" role="list">{quick.map((m) => <li><a href={checkIn(m)}>{METHOD_NAME[m]}</a><span>{METHOD_ABOUT[m]}</span></li>)}</ul>}
+            <Urgent />
+          </section>
+        )}
+      </div>
+      <section class="notes" aria-labelledby="notes"><h2 id="notes">Latest note from your PT</h2>
+        {latest ? <NoteEntry note={latest} /> : <p>No notes yet.</p>}
+        {earlier.length > 0 && <details><summary>Earlier notes</summary>{earlier.map((a) => <NoteEntry note={a} />)}</details>}
       </section>
-      {!plan.archivedAt && (
-        <section aria-labelledby="checkin"><h2 id="checkin">Check in</h2>
-          <ul class="rows">{plan.methods.map((m) => <li><div><h3><a href={`/client/${plan.id}/check-in/${m}`}>{METHOD_NAME[m]}</a></h3><p>{METHOD_ABOUT[m]}</p></div></li>)}</ul>
-          <Urgent />
-        </section>
-      )}
+      <section aria-labelledby="ex"><h2 id="ex">Your exercises</h2>
+        {detail.exercises.length === 0 && <p>No exercises yet.</p>}
+        <ul class="exercises" role="list">{detail.exercises.map((x) => <li><h3>{x.name}</h3><p class="dose">{x.sets} {x.sets === 1 ? "set" : "sets"} of {x.reps}</p>{x.tempo && <p class="quiet">Tempo: {x.tempo}</p>}</li>)}</ul>
+      </section>
+      <section aria-labelledby="about-plan"><h2 id="about-plan">About your plan</h2><PlanFacts plan={plan} /></section>
     </Layout>
   );
 }
@@ -352,7 +365,7 @@ export function CheckInPage({ page, plan, method, state }: { page: PageInfo; pla
         {method === "questionnaire" && <>
           {pain}
           <Choices state={state} name="effort" legend="Effort" hint="1 is very easy. 10 is the most you could do." options={numbers(1, 10)} scale />
-          <Choices state={state} name="completion" legend="How much of the plan you completed" options={[["0", "None"], ["25", "A quarter"], ["50", "Half"], ["75", "Most"], ["100", "All"]]} />
+          <Choices state={state} name="completion" legend="How much of your plan did you do?" options={[["0", "None"], ["25", "A quarter"], ["50", "Half"], ["75", "Most"], ["100", "All"]]} />
           <Choices state={state} name="fatigue" legend="Fatigue" hint="0 is fresh. 10 is exhausted." options={numbers(0, 10)} scale />
           <Choices state={state} name="confidence" legend="Confidence with the exercises" hint="0 is not confident. 10 is fully confident." options={numbers(0, 10)} scale />
         </>}

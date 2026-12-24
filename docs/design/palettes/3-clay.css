@@ -1,0 +1,19 @@
+/* Clay: Oat, dark brown, terracotta. Earthy and homely. */
+:root {
+  --ground: #f7efe6;
+  --paper: #fffaf4;
+  --ink: #3a2820;
+  --quiet: #6b574c;
+  --deep: #4a2f25;
+  --on-deep: #ffffff;
+  --accent: #d9825b;
+  --on-accent: #24120a;
+  --accent-wash: #f9e0d2;
+  --line: #dfcfbf;
+  --control: #86705f;
+  --link: #8a4326;
+  --pt: #6d3f73;
+  --pt-wash: #f7eff7;
+  --alert: #a12c1d;
+  --notice: #fff0c7;
+}

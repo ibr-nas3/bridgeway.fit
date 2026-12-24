@@ -57,6 +57,9 @@ export async function getRehabDetail(db: D1Database, id: string): Promise<RehabD
   };
 }
 
+/** Newest first by when it was written, as a PT may already have written a note for a later week. */
+export const newestNotes = (annotations: readonly Annotation[]) => [...annotations].sort((a, b) => b.loggedAt.localeCompare(a.loggedAt));
+
 export async function createRehabPlan(db: D1Database, ptId: string, i: RehabPlanInput, now: Date): Promise<string> {
   const id = crypto.randomUUID();
   await db.prepare(
