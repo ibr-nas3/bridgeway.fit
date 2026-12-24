@@ -1,0 +1,70 @@
+# Bridgeway
+
+Connects rehab personal trainers with their clients: what a client buys, the rehab work they do, and what the PT pays to use the platform.
+
+## Selling to clients
+
+**PT**:
+A personal trainer who offers rehab work through Bridgeway and sets their own prices.
+_Avoid_: Coach, provider, vendor
+
+**Client**:
+A person following a rehab plan or choosing a client plan.
+_Avoid_: Patient, customer, member
+
+**Client plan**:
+A set of sessions a PT sells, with its price, billing cadence and quantity limits.
+_Avoid_: Package, subscription, membership, bare "plan" beside a rehab plan
+
+**Joining fee**:
+A one-off amount a PT may add to the first payment.
+_Avoid_: Setup fee, onboarding fee
+
+**First payment**:
+Everything due at the start: the client plan price for the chosen quantity plus any joining fee.
+
+**Like-for-like saving**:
+The difference between two of the same PT's client plans that give the same number and length of sessions.
+
+**Selection**:
+The one client plan and quantity a client has chosen. It is not an order.
+_Avoid_: Basket, order, booking
+
+## Rehab work
+
+**Rehab plan**:
+The exercises, goal and limits a PT sets for one client.
+_Avoid_: Programme, treatment plan
+
+**Weekly annotation**:
+A PT's note on what changes in a given week of a rehab plan.
+_Avoid_: Comment, update
+
+**Check-in**:
+Anything a client logs against a rehab plan: a questionnaire, quick pulse, symptom tags or a flare-up flag.
+_Avoid_: Feedback form, survey
+
+**Pain cap**:
+The highest pain score, out of 10, a PT wants a client to work at.
+
+## Platform billing
+
+**Tier**:
+The flat level of service a PT pays Bridgeway for. Unrelated to client plan prices.
+_Avoid_: Plan, package
+
+**Entitlement**:
+What one PT has from Bridgeway: tier, seats and overage blocks.
+
+**Active rehab plan**:
+A rehab plan that is not archived and had a weekly annotation or check-in logged in the last 30 days.
+
+**Overage block**:
+An optional add-on that raises the active rehab plan cap by 10. Never added automatically.
+
+**Grace buffer**:
+The 14 days after a caseload goes over its cap, during which nothing is restricted.
+
+**Archived rehab plan**:
+A rehab plan kept to read only. It never counts towards the cap and cannot be reopened.
+_Avoid_: Deleted, closed
