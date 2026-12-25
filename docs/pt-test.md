@@ -6,7 +6,7 @@ Invented clients only. Changing a real person's name doesn't make them invented.
 
 ## Before
 
-- Add them on the "Running the test" page and send them their private link.
+- Add them on the "Running Bridgeway" page and send them their private link.
 - Have a second phone, or a private window, ready to be the client.
 
 ## The sitting (about 45 minutes)
