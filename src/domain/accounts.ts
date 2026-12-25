@@ -1,8 +1,15 @@
-export type Role = "owner" | "pt" | "client";
-export interface Account { id: string; role: Role; /** For a client, the PT they work with. */ ptId: string | null; name: string }
+export type Role = "owner" | "cover" | "pt" | "client";
+export interface Account {
+  id: string; role: Role; /** For a client, the PT they work with. */ ptId: string | null; name: string;
+  /** Where Bridgeway emails their links. */ email: string | null; /** When they first signed in. */ joinedAt: string | null;
+}
+/** The two people who can switch Bridgeway off. */
+export const canSwitchOff = (role: Role) => role === "owner" || role === "cover";
 
 export const INVITE_DAYS = 7;
 export const DEVICE_LINK_MINUTES = 15;
+/** For a link someone asked to be emailed to them. */
+export const REQUESTED_LINK_MINUTES = 60;
 /** Counted from the last time a device was used. */
 export const SESSION_DAYS = 30;
 
@@ -27,12 +34,13 @@ export const feedbackPath = (from: string | undefined) => (from && /^\/[\w/-]{0,
  * It must be replaced by checked wording, under a new version, before anyone real is added.
  */
 export const CONSENT = {
-  version: "draft-1",
+  version: "draft-2",
   points: [
     ["What you send", "Your pain scores, symptoms and notes are information about your health."],
     ["Who sees it", "Your PT, so they can adjust your plan. Bridgeway stores it for them. The app doesn't show it to the person who runs Bridgeway, who could still reach the database to fix a problem."],
     ["It's your choice", "You can read your plan without agreeing. If you agree, you can change your mind at any time on your Account page."],
-    ["If you change your mind", "You can't send check-ins, and your PT can no longer open the ones you've sent. If you agree again later, they can see them again."],
+    ["Copies", "Your PT can save a copy of your check-ins outside Bridgeway while you agree. We can't take a saved copy back."],
+    ["If you change your mind", "You can't send check-ins, and your PT can no longer open them in Bridgeway. We delete them after 30 days unless you agree again. We also tell your PT to delete any they've saved, unless the law lets them keep them."],
   ],
   agree: "I agree to Bridgeway storing my check-ins and showing them to my PT",
 } as const;

@@ -1,4 +1,5 @@
 import { samplePt } from "../config.ts";
+import { VERSION } from "../version.ts";
 import { consentWording, CONSENT, hashToken, INVITE_DAYS, isToken, newToken, SESSION_DAYS, type Account, type FeedbackKind, type Role } from "../domain/accounts.ts";
 import { slugify } from "../domain/validation.ts";
 import { rehabPlanStatements } from "./seed.ts";
@@ -6,9 +7,11 @@ import { rehabPlanStatements } from "./seed.ts";
 const DAY = 86_400_000;
 const later = (now: Date, ms: number) => new Date(now.getTime() + ms).toISOString();
 
-interface AccountRow { id: string; role: Role; pt_id: string | null; name: string }
-const toAccount = (r: AccountRow): Account => ({ id: r.id, role: r.role, ptId: r.pt_id, name: r.name });
-const COLUMNS = "a.id, a.role, a.pt_id, a.name";
+interface AccountRow { id: string; role: Role; pt_id: string | null; name: string; email: string | null; joined_at: string | null }
+const toAccount = (r: AccountRow): Account => ({ id: r.id, role: r.role, ptId: r.pt_id, name: r.name, email: r.email, joinedAt: r.joined_at });
+/** Always read a role through this. The person who covers is stored as an owner with a mark, and must never be taken for one. */
+const ROLE = "CASE WHEN a.is_cover = 1 THEN 'cover' ELSE a.role END AS role";
+const COLUMNS = `a.id, ${ROLE}, a.pt_id, a.name, a.email, a.joined_at`;
 
 /** Makes a link's secret part. Only its hash is stored. Any older link that was never used stops working. */
 export async function createInvite(db: D1Database, accountId: string, now: Date, minutes = INVITE_DAYS * 24 * 60): Promise<string> {
@@ -35,7 +38,11 @@ export async function useInvite(db: D1Database, token: string, now: Date): Promi
     .bind(at, await hashToken(token)).first<{ account_id: string }>();
   if (!used) return null;
   const session = newToken();
-  await db.prepare("INSERT INTO sessions (token_hash, account_id, created_at, last_used_at) VALUES (?, ?, ?, ?)").bind(await hashToken(session), used.account_id, at, at).run();
+  await db.batch([
+    // Someone who presses the button just as Bridgeway is switched off must not be signed in when it reopens.
+    db.prepare("INSERT INTO sessions (token_hash, account_id, created_at, last_used_at) SELECT ?1, id, ?3, ?3 FROM accounts WHERE id = ?2 AND (role = 'owner' OR (SELECT closed_at FROM service) IS NULL)").bind(await hashToken(session), used.account_id, at),
+    db.prepare("UPDATE accounts SET joined_at = ? WHERE id = ? AND joined_at IS NULL").bind(at, used.account_id),
+  ]);
   return session;
 }
 
@@ -74,6 +81,36 @@ export async function listPtAccess(db: D1Database, now: Date): Promise<Access[]>
   const { results } = await db.prepare(`${ACCESS} WHERE a.role = 'pt' ORDER BY a.name, a.id`).bind(now.toISOString()).all<AccessRow>();
   return results.map(toAccess);
 }
+/** Everyone with this address. One person can be a client of a PT and a PT themselves. */
+export async function findByEmail(db: D1Database, email: string): Promise<Account[]> {
+  const { results } = await db.prepare(`SELECT ${COLUMNS} FROM accounts a WHERE a.email = ? ORDER BY a.created_at LIMIT 5`).bind(email).all<AccountRow>();
+  return results.map(toAccount);
+}
+/**
+ * Only before they first sign in. After that, changing the address would let someone else have their links. A link
+ * already sent to the old address stops in the same step, because the wrong person may have it.
+ */
+export async function setEmail(db: D1Database, accountId: string, email: string): Promise<boolean> {
+  const notJoined = "joined_at IS NULL AND NOT EXISTS (SELECT 1 FROM invites WHERE account_id = accounts.id AND used_at IS NOT NULL)";
+  const [changed] = await db.batch([
+    db.prepare(`UPDATE accounts SET email = ? WHERE id = ? AND ${notJoined}`).bind(email, accountId),
+    db.prepare(`DELETE FROM invites WHERE used_at IS NULL AND account_id IN (SELECT id FROM accounts WHERE id = ? AND ${notJoined})`).bind(accountId),
+  ]);
+  return changed!.meta.changes > 0;
+}
+
+export const COVER_ID = "cover";
+export async function getCover(db: D1Database, now: Date): Promise<Access | null> {
+  const r = await db.prepare(`${ACCESS} WHERE a.id = ?2 AND a.is_cover = 1`).bind(now.toISOString(), COVER_ID).first<AccessRow>();
+  return r && toAccess(r);
+}
+export async function addCover(db: D1Database, name: string, email: string | null, now: Date) {
+  await db.prepare("INSERT INTO accounts (id, role, is_cover, name, email, created_at) VALUES (?, 'owner', 1, ?, ?, ?) ON CONFLICT (id) DO NOTHING").bind(COVER_ID, name, email, now.toISOString()).run();
+}
+export async function removeCover(db: D1Database) {
+  await db.batch(["app_feedback WHERE account_id", "sessions WHERE account_id", "invites WHERE account_id", "accounts WHERE is_cover = 1 AND id"].map((from) => db.prepare(`DELETE FROM ${from} = ?`).bind(COVER_ID)));
+}
+
 /** Only this PT's own clients. */
 export async function listClientAccess(db: D1Database, ptId: string, now: Date): Promise<Access[]> {
   const { results } = await db.prepare(`${ACCESS} WHERE a.role = 'client' AND a.pt_id = ?2 ORDER BY a.name, a.id`).bind(now.toISOString(), ptId).all<AccessRow>();
@@ -81,7 +118,7 @@ export async function listClientAccess(db: D1Database, ptId: string, now: Date):
 }
 
 /** A new PT starts with one invented client who has a few weeks behind them and something waiting. */
-export async function createPt(db: D1Database, name: string, now: Date): Promise<string> {
+export async function createPt(db: D1Database, name: string, now: Date, email: string | null = null): Promise<string> {
   const { results } = await db.prepare("SELECT slug FROM pts").all<{ slug: string }>();
   const taken = new Set(results.map((r) => r.slug));
   const base = slugify(name) || "pt";
@@ -93,7 +130,7 @@ export async function createPt(db: D1Database, name: string, now: Date): Promise
   await db.batch([
     db.prepare("INSERT INTO pts (id, slug, display_name) VALUES (?, ?, ?)").bind(ptId, slug, name),
     db.prepare("INSERT INTO pt_entitlements (pt_id, tier_key, seats, overage_blocks, billing_cadence, effective_from) VALUES (?, ?, ?, ?, ?, ?)").bind(ptId, e.tierKey, e.seats, e.overageBlocks, e.billingCadence, at),
-    db.prepare("INSERT INTO accounts (id, role, pt_id, name, created_at) VALUES (?, 'pt', ?, ?, ?)").bind(accountId, ptId, name, at),
+    db.prepare("INSERT INTO accounts (id, role, pt_id, name, created_at, email) VALUES (?, 'pt', ?, ?, ?, ?)").bind(accountId, ptId, name, at, email),
     ...rehabPlanStatements({ ...example, id: crypto.randomUUID(), clientLabel: "Example client" }, ptId, now).map((sql) => db.prepare(sql)),
   ]);
   return accountId;
@@ -102,10 +139,10 @@ export async function createPt(db: D1Database, name: string, now: Date): Promise
 /** Gives a rehab plan a client account, once. A plan never moves to another client, who would see the first one's history. */
 export async function addClientAccount(db: D1Database, ptId: string, planId: string, name: string, now: Date): Promise<string | null> {
   const id = crypto.randomUUID();
-  const free = "SELECT 1 FROM rehab_plans WHERE id = ?2 AND pt_id = ?3 AND client_account_id IS NULL";
+  const free = "SELECT 1 FROM rehab_plans WHERE id = ?2 AND pt_id = ?3 AND client_account_id IS NULL AND archived_at IS NULL";
   await db.batch([
     db.prepare(`INSERT INTO accounts (id, role, pt_id, name, created_at) SELECT ?1, 'client', ?3, ?4, ?5 WHERE EXISTS (${free})`).bind(id, planId, ptId, name, now.toISOString()),
-    db.prepare("UPDATE rehab_plans SET client_account_id = ?1 WHERE id = ?2 AND pt_id = ?3 AND client_account_id IS NULL").bind(id, planId, ptId),
+    db.prepare("UPDATE rehab_plans SET client_account_id = ?1 WHERE id = ?2 AND pt_id = ?3 AND client_account_id IS NULL AND archived_at IS NULL").bind(id, planId, ptId),
   ]);
   const plan = await db.prepare("SELECT client_account_id AS id FROM rehab_plans WHERE id = ? AND pt_id = ?").bind(planId, ptId).first<{ id: string | null }>();
   return plan?.id ?? null;
@@ -113,34 +150,41 @@ export async function addClientAccount(db: D1Database, ptId: string, planId: str
 /** For a client who already has an account with the same PT. */
 export async function linkClient(db: D1Database, ptId: string, planId: string, accountId: string): Promise<boolean> {
   const { meta } = await db.prepare(
-    `UPDATE rehab_plans SET client_account_id = ?1 WHERE id = ?2 AND pt_id = ?3 AND client_account_id IS NULL
+    `UPDATE rehab_plans SET client_account_id = ?1 WHERE id = ?2 AND pt_id = ?3 AND client_account_id IS NULL AND archived_at IS NULL
        AND EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND role = 'client' AND pt_id = ?3)`,
   ).bind(accountId, planId, ptId).run();
   return meta.changes > 0;
 }
 
-export interface ConsentState { givenAt: string | null; /** Set only when nothing is agreed now. */ withdrawnAt: string | null }
-export async function getConsent(db: D1Database, accountId: string): Promise<ConsentState> {
-  const r = await db.prepare("SELECT given_at, withdrawn_at FROM consents WHERE account_id = ? ORDER BY withdrawn_at IS NULL DESC, withdrawn_at DESC LIMIT 1").bind(accountId).first<{ given_at: string; withdrawn_at: string | null }>();
-  return r?.withdrawn_at === null ? { givenAt: r.given_at, withdrawnAt: null } : { givenAt: null, withdrawnAt: r?.withdrawn_at ?? null };
+export interface ConsentState {
+  givenAt: string | null; /** Set only when nothing is agreed now. */ withdrawnAt: string | null;
+  /** They agreed to older wording, so they are asked again before they can send anything else. */ isOutdated: boolean;
 }
+export async function getConsent(db: D1Database, accountId: string): Promise<ConsentState> {
+  const r = await db.prepare("SELECT given_at, withdrawn_at, version FROM consents WHERE account_id = ? ORDER BY withdrawn_at IS NULL DESC, withdrawn_at DESC LIMIT 1").bind(accountId).first<{ given_at: string; withdrawn_at: string | null; version: string }>();
+  return r?.withdrawn_at === null ? { givenAt: r.given_at, withdrawnAt: null, isOutdated: r.version !== CONSENT.version } : { givenAt: null, withdrawnAt: r?.withdrawn_at ?? null, isOutdated: false };
+}
+/** Agreeing to new wording ends the agreement to the old one in the same step, so nothing is hidden in between. */
 export async function giveConsent(db: D1Database, accountId: string, now: Date) {
-  await db.prepare("INSERT INTO consents (id, account_id, version, wording, given_at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM consents WHERE account_id = ?2 AND withdrawn_at IS NULL)")
-    .bind(crypto.randomUUID(), accountId, CONSENT.version, consentWording(), now.toISOString()).run();
+  await db.batch([
+    db.prepare("UPDATE consents SET withdrawn_at = ? WHERE account_id = ? AND withdrawn_at IS NULL AND version <> ?").bind(now.toISOString(), accountId, CONSENT.version),
+    db.prepare("INSERT INTO consents (id, account_id, version, wording, given_at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM consents WHERE account_id = ?2 AND withdrawn_at IS NULL)")
+      .bind(crypto.randomUUID(), accountId, CONSENT.version, consentWording(), now.toISOString()),
+  ]);
 }
 export async function withdrawConsent(db: D1Database, accountId: string, now: Date) {
   await db.prepare("UPDATE consents SET withdrawn_at = ? WHERE account_id = ? AND withdrawn_at IS NULL").bind(now.toISOString(), accountId).run();
 }
 
-export interface AppFeedback { id: string; kind: FeedbackKind; body: string; path: string; createdAt: string; name: string; role: Role }
+export interface AppFeedback { id: string; kind: FeedbackKind; body: string; path: string; createdAt: string; name: string; role: Role; /** Empty for anything written before versions were kept. */ version: string }
 export async function addFeedback(db: D1Database, accountId: string, f: Pick<AppFeedback, "kind" | "body" | "path">, now: Date) {
   // A second tap within ten minutes is the same feedback.
-  await db.prepare(`INSERT INTO app_feedback (id, account_id, kind, body, path, created_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6
+  await db.prepare(`INSERT INTO app_feedback (id, account_id, kind, body, path, created_at, version) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?8
     WHERE NOT EXISTS (SELECT 1 FROM app_feedback WHERE account_id = ?2 AND kind = ?3 AND body = ?4 AND created_at > ?7)`)
-    .bind(crypto.randomUUID(), accountId, f.kind, f.body, f.path, now.toISOString(), later(now, -10 * 60_000)).run();
+    .bind(crypto.randomUUID(), accountId, f.kind, f.body, f.path, now.toISOString(), later(now, -10 * 60_000), VERSION).run();
 }
 export async function listFeedback(db: D1Database): Promise<AppFeedback[]> {
-  const { results } = await db.prepare("SELECT f.id, f.kind, f.body, f.path, f.created_at, a.name, a.role FROM app_feedback f JOIN accounts a ON a.id = f.account_id ORDER BY f.created_at DESC, f.rowid DESC LIMIT 200")
+  const { results } = await db.prepare(`SELECT f.id, f.kind, f.body, f.path, f.created_at, f.version, a.name, ${ROLE} FROM app_feedback f JOIN accounts a ON a.id = f.account_id ORDER BY f.created_at DESC, f.rowid DESC LIMIT 200`)
     .all<Omit<AppFeedback, "createdAt"> & { created_at: string }>();
   return results.map(({ created_at, ...f }) => ({ ...f, createdAt: created_at }));
 }

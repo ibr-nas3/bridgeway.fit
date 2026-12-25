@@ -33,4 +33,6 @@ Ask them to open Today once a day and use "Tell us what you think" whenever some
 
 ## After
 
+Write down which version they used. It's at the bottom of every page, and app feedback records it.
+
 Real clients come next only if the PT names one they would add **and** a solicitor has checked the consent and privacy wording.

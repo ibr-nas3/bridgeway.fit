@@ -2,8 +2,9 @@ import type { Child } from "hono/jsx";
 import { raw } from "hono/html";
 import { business } from "../config.ts";
 import type { Account } from "../domain/accounts.ts";
+import { VERSION } from "../version.ts";
 
-export interface PageInfo { origin: string; path: string; indexing: boolean; canWrite: boolean; /** Off on the public preview. */ hasAccounts: boolean; account: Account | null }
+export interface PageInfo { origin: string; path: string; indexing: boolean; canWrite: boolean; /** Off on the public preview. */ hasAccounts: boolean; account: Account | null; /** How someone can be given a link: emailed by Bridgeway, or shown to pass on by hand. */ links: { email: boolean; hand: boolean } }
 
 const FOOTER = [["/for-pts", "Pricing for PTs"], ["/plans", "Client plans"], ["/your-plan", "Your chosen plan"], ["/about", "About"], ["/faq", "FAQ"], ["/contact", "Contact"],
   ["/terms", "Terms"], ["/privacy", "Privacy"], ["/cancellation-and-refunds", "Cancellation and refunds"]] as const;
@@ -77,7 +78,7 @@ export function Layout({ page, title, description, children, isPrivate, structur
           </main>
           <footer class="site-footer">
             <div class="wrap">
-              <div><p class="brand">{business.name}</p><p>Rehab plans, adjusted week by week.</p></div>
+              <div><p class="brand">{business.name}</p><p>Rehab plans, adjusted week by week.</p>{page.hasAccounts && <p>Version {VERSION}</p>}</div>
               <nav aria-label="Footer">
                 <ul role="list">{(page.hasAccounts ? TEST_FOOTER : FOOTER).map(([href, label]) => <li><a href={href}>{label}</a></li>)}</ul>
               </nav>

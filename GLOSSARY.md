@@ -75,6 +75,22 @@ _Avoid_: Magic link, sign-up link
 **Consent**:
 A client's recorded agreement to Bridgeway and their PT using their check-ins, with the wording they saw and the date.
 
+**Cover**:
+One person the Owner trusts to switch Bridgeway off when the Owner can't be reached. They see a guide and that switch, and nobody's plans or check-ins.
+_Avoid_: Deputy, second admin
+
+**Switched off**:
+Bridgeway closed to everyone but the Owner and Cover. Nothing is deleted while it is.
+_Avoid_: Down, maintenance mode
+
+**Saved copy**:
+A file a PT keeps outside Bridgeway: either their plan and notes, or a client's check-ins while the client agrees.
+_Avoid_: Archive, export, backup
+
+**Deleted account**:
+An account removed for good, by the person it belongs to or by the Owner. A client's sign-in and check-ins go at once. Their PT can read their own plan and notes for 30 more days. Only proof of consent stays longer.
+_Avoid_: Archived, closed, deactivated
+
 **App feedback**:
 What a PT or client tells Bridgeway about the app itself. What a client tells their PT is a check-in.
 _Avoid_: Bare "feedback", review, ticket
@@ -98,5 +114,5 @@ An optional add-on that raises the active rehab plan cap by 10. Never added auto
 The 14 days after a caseload goes over its cap, during which nothing is restricted.
 
 **Archived rehab plan**:
-A rehab plan kept to read only. It never counts towards the cap and cannot be reopened.
+A rehab plan kept to read only for 12 months, then deleted. It never counts towards the cap and cannot be reopened.
 _Avoid_: Deleted, closed

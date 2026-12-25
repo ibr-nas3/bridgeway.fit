@@ -19,8 +19,10 @@ const ORDER: CheckInMethod[] = ["flare_up", "questionnaire", "symptoms"];
 const optionPairs = (o: Record<string, string>) => Object.entries(o);
 
 /** Sent, looked at and replied to are different things, and the app only claims the one it knows. */
-function stateOf(c: CheckIn, now: Date, isClosed: boolean): string {
+const HIDDEN = "Your PT can't open this, because you withdrew consent";
+function stateOf(c: CheckIn, now: Date, isClosed: boolean, isHidden: boolean): string {
   if (c.lookedAt) return `Your PT ${c.answeredBy ? "replied to" : "looked at"} this on ${shortDate(c.lookedAt, now)}`;
+  if (isHidden) return HIDDEN;
   if (isClosed) return `Sent ${shortDate(c.loggedAt, now)}, before this plan closed`;
   return needsLook(c) ? "Your PT hasn't looked at this yet" : `Sent ${shortDate(c.loggedAt, now)}`;
 }
@@ -42,20 +44,20 @@ const Receipt = ({ c, reply, now }: { c: CheckIn; reply: Annotation | undefined;
 
 const SENT: Record<CheckInMethod, string> = { questionnaire: "regular check-in", pulse: "quick check-in", symptoms: "symptoms", flare_up: "flare-up" };
 /** Answers "has my PT seen it?" without scrolling. What is still waiting always comes before what has been seen. */
-function SeenLine({ waiting, seen, now }: { waiting: CheckIn[]; seen: CheckIn | undefined; now: Date }) {
+function SeenLine({ waiting, seen, isHidden, now }: { waiting: CheckIn[]; seen: CheckIn | undefined; isHidden: boolean; now: Date }) {
   const first = waiting[0] ?? seen;
   if (!first) return null;
   return (
-    <a class="seen" href="#sent">Your {SENT[first.method]}, {shortDate(first.loggedAt, now)}. <b>{first.lookedAt ? `Your PT ${first.answeredBy ? "replied" : "looked at this"} on ${shortDate(first.lookedAt, now)}` : "Your PT hasn't looked at this yet"}</b>{waiting.length > 1 && `, and ${waiting.length - 1} more`}.</a>
+    <a class="seen" href="#sent">Your {SENT[first.method]}, {shortDate(first.loggedAt, now)}. <b>{first.lookedAt ? `Your PT ${first.answeredBy ? "replied" : "looked at this"} on ${shortDate(first.lookedAt, now)}` : isHidden ? HIDDEN : "Your PT hasn't looked at this yet"}</b>{waiting.length > 1 && `, and ${waiting.length - 1} more`}.</a>
   );
 }
 
 const NoteEntry = ({ note, now }: { note: Annotation; now: Date }) => (
   <div class="entry note"><p><b>{noteSubject(note)}</b> <time datetime={note.loggedAt}>{shortDate(note.loggedAt, now)}</time></p><NoteText note={note} now={now} /></div>
 );
-const SentList = ({ checkIns, notes, isClosed, now }: { checkIns: CheckIn[]; /** Replies to show in full. */ notes: Annotation[]; isClosed: boolean; now: Date }) => (
+const SentList = ({ checkIns, notes, isClosed, isHidden, now }: { checkIns: CheckIn[]; /** Replies to show in full. */ notes: Annotation[]; isClosed: boolean; isHidden: boolean; now: Date }) => (
   <ul role="list">{checkIns.map((c) => { const reply = notes.find((n) => n.id === c.answeredBy); return (
-    <li><p><b>{METHOD_NAME[c.method]}</b> <time datetime={c.loggedAt}>{shortDate(c.loggedAt, now)}</time></p><Answers of={c} />{c.note && <p class="words quote">“{c.note}”</p>}<p class="quiet">{stateOf(c, now, isClosed)}</p>{reply && <div class="from-pt"><NoteText note={reply} now={now} /></div>}</li>
+    <li><p><b>{METHOD_NAME[c.method]}</b> <time datetime={c.loggedAt}>{shortDate(c.loggedAt, now)}</time></p><Answers of={c} />{c.note && <p class="words quote">“{c.note}”</p>}<p class="quiet">{stateOf(c, now, isClosed, isHidden)}</p>{reply && <div class="from-pt"><NoteText note={reply} now={now} /></div>}</li>
   ); })}</ul>
 );
 const PulseFields = ({ state }: { state: FormState }) => <>{Object.entries(PULSE).map(([key, q]) => <Choices state={state} name={key} legend={q.label} options={optionPairs(q.options)} even />)}</>;
@@ -107,7 +109,8 @@ export function ClientPage({ page, detail, now, mode, sent }: { page: PageInfo; 
   const others = isClosed ? [] : openCheckIns(checkIns).filter((c) => c !== receipt);
   const seen = isClosed || receipt ? undefined : checkIns.find((c) => needsLook(c) && isRecent(c.lookedAt));
   const notes = annotations.filter((a) => a !== top);
-  const list = { notes, isClosed, now };
+  const isHidden = plan.withdrawnAt !== null;
+  const list = { notes, isClosed, isHidden, now };
   const quick = hasPulse
     ? <WriteForm action={checkIn("pulse")} canWrite={!isPt} off="Only your client can send this." label="Quick check-in">
         <PulseFields state={{ values: {}, errors: {} }} />
@@ -124,7 +127,7 @@ export function ClientPage({ page, detail, now, mode, sent }: { page: PageInfo; 
       {isClosed && <><p class="notice">This plan is closed, so check-ins are off. You can still read it.</p><Urgent /></>}
       {!isClosed && (
         <section class={lead && lead.body.length > 200 ? "card this-week long" : "card this-week"} aria-labelledby="week">
-          <SeenLine waiting={others} seen={seen} now={now} />
+          <SeenLine waiting={others} seen={seen} isHidden={isHidden} now={now} />
           {lead && <div class="lead-note"><h2 id="week">From your PT, {shortDate(lead.loggedAt, now)}</h2><p class="quiet">{answered ? `Reply to your ${SENT[answered.method]}` : noteSubject(lead)}</p><NoteText note={lead} now={now} /></div>}
           <div class="jobs">{lead ? <h3>This week</h3> : <h2 id="week">This week</h2>}
             <p><b>{plan.sessionsPerWeek} {plan.sessionsPerWeek === 1 ? "session" : "sessions"}.</b> {painLimit(plan.painCap)}</p>

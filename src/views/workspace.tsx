@@ -6,7 +6,8 @@ import { formatPence } from "../domain/money.ts";
 import { clientStatus, needsLook, nextDue, openCheckIns, reviewReasons } from "../domain/review.ts";
 import type { Form } from "../domain/validation.ts";
 import type { Annotation, CheckIn, Entitlement, Exercise, Pt, RehabPlan } from "../domain/types.ts";
-import type { RehabDetail } from "../db/rehab.ts";
+import type { Leaver, RehabDetail } from "../db/rehab.ts";
+import { KEEP, planDeletedAt, withdrawnText } from "../domain/retention.ts";
 import { ClientList, isWaiting, lateText, stage, Status, summaryLine, type ClientRow } from "./clients.tsx";
 import { Choices, ErrorSummary, Field, Select, Submit, titled, WriteForm, type FormState } from "./forms.tsx";
 import { ExampleTag, Layout, Saved, type PageInfo } from "./layout.tsx";
@@ -29,9 +30,26 @@ function CaseloadNotice({ status }: { status: CaseloadStatus }) {
     : <p class="notice">You have {status.activeCount} active rehab plans and a cap of {status.cap}, and the {platformBilling.graceDays}-day buffer has ended. You can keep working on active plans. To start or resume others, archive a plan first.</p>;
 }
 
+const DELETE_SAVED = "You saved their check-ins outside Bridgeway. Delete that file, unless you have a legal reason to keep it.";
+/** Two files, so the check-ins can be deleted later without losing the PT's own record. */
+function SaveCopy({ detail, now }: { detail: RehabDetail; now: Date }) {
+  const { plan, copies } = detail;
+  const last = (at: string | null) => at && <p class="quiet">Last saved {shortDate(at, now)}.</p>;
+  return (
+    <section class="card plain" id="copy" aria-labelledby="copy-h"><h2 id="copy-h">Save a copy</h2>
+      <p>Save one when you close a plan, or straight away if there's an injury or a complaint. Delete older copies.</p>
+      <form method="post" action={`/pt/rehab/${plan.id}/save/plan`}><button class="secondary">Save plan and notes</button></form>{last(copies.plan)}
+      {plan.canSaveCheckIns ? <><form method="post" action={`/pt/rehab/${plan.id}/save/check-ins`}><button class="secondary">Save check-ins</button></form>{last(copies.check_ins)}
+        <p class="quiet">{plan.isExample && !plan.clientAccountId ? "With a real client, you can only save check-ins while they agree to share them." : "You can't save check-ins once your client withdraws or deletes their account. They can see when you last saved."}</p></>
+        : <p class="quiet">Check-ins can only be saved while your client agrees to share them.</p>}
+      <p class="quiet">It's health information, so keep it where only you can open it. On an iPhone, open Bridgeway in Safari to save.</p>
+    </section>
+  );
+}
+
 const greeting = (hour: number) => (hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening");
 
-export function TodayPage({ page, pt, entitlement, status, rows, now }: { page: PageInfo; pt: Pt; entitlement: Entitlement; status: CaseloadStatus; rows: ClientRow[]; now: Date }) {
+export function TodayPage({ page, pt, entitlement, status, rows, leavers, toDelete, now }: { page: PageInfo; pt: Pt; entitlement: Entitlement; status: CaseloadStatus; rows: ClientRow[]; leavers: Leaver[]; /** Saved check-ins the PT has to delete, on plans that aren't in the list below. */ toDelete: { id: string; clientLabel: string }[]; now: Date }) {
   // Billing stays off a page about people until it matters.
   const isNearCap = status.activeCount >= status.cap * 0.8;
   const tier = findTier(entitlement.tierKey)!;
@@ -44,6 +62,8 @@ export function TodayPage({ page, pt, entitlement, status, rows, now }: { page: 
     <Layout page={page} title="Today" description="Clients waiting for you, and how much room is left on your tier." isPrivate area="pt" narrow={!isNearCap}>
       <h1>{greeting(ukHour(new Date()))}</h1>
       <p class="intro">{summaryLine(current)} {pt.isExample && <ExampleTag />}</p>
+      {leavers.map((l) => <p class="notice"><b>{l.clientLabel} deleted their account.</b> Your plan and notes will be deleted on {formatDate(planDeletedAt(l)!)}. <a href={`/pt/rehab/${l.id}#copy`}>Save a copy</a> before then if you need one.{l.hasSavedCheckIns && ` ${DELETE_SAVED}`}</p>)}
+      {toDelete.map((p) => <p class="notice"><b><a href={`/pt/rehab/${p.id}`}>{p.clientLabel}</a> withdrew consent.</b> {DELETE_SAVED}</p>)}
       <CaseloadNotice status={status} />
       <div class={isNearCap ? "split" : undefined}>
         <section class="card flush" aria-labelledby="clients-h">
@@ -145,7 +165,7 @@ function Waiting({ c, others, shown, exercises, base, now, note, isOpen, canEdit
 function NoteFields({ state, exercises, prefix = "a-" }: { state: FormState; exercises: Exercise[]; prefix?: string }) {
   return (
     <>
-      <Field state={state} name="body" prefix={prefix} label="Note" hint="Your client sees this." maxlength={500} multiline />
+      <Field state={state} name="body" prefix={prefix} label="Note" hint="Your client sees this. Say what you're changing and why, with only the health details you need. It stays in your notes if they stop sharing check-ins." maxlength={500} multiline />
       {exercises.length > 0 && <Select state={state} name="exerciseId" prefix={prefix} label="About" blank="The whole plan" options={exercises.map((x) => [x.id, x.name] as const)} />}
     </>
   );
@@ -245,9 +265,9 @@ function Done({ saved, detail, open, next, now }: { saved: string | undefined; d
   );
 }
 
-export function RehabPage({ page, detail, now, edit, status, note, exercise, saved, showAll, next = null, clients = null }: {
+export function RehabPage({ page, detail, now, edit, status, note, exercise, access = { values: {}, errors: {} }, saved, showAll, next = null, clients = null }: {
   page: PageInfo; detail: RehabDetail; now: Date; edit: "ok" | "archived" | "over_cap"; status: CaseloadStatus;
-  note: FormState; exercise: FormState; saved: string | undefined; showAll: boolean; /** The next client waiting, if this one no longer is. */ next?: ClientRow | null; /** This PT's client accounts, when accounts are on. */ clients?: Access[] | null;
+  note: FormState; exercise: FormState; /** For the email address a client is invited at. */ access?: FormState; saved: string | undefined; showAll: boolean; /** The next client waiting, if this one no longer is. */ next?: ClientRow | null; /** This PT's client accounts, when accounts are on. */ clients?: Access[] | null;
 }) {
   const { plan, checkIns } = detail;
   const base = `/pt/rehab/${plan.id}`;
@@ -301,16 +321,17 @@ export function RehabPage({ page, detail, now, edit, status, note, exercise, sav
     </section>
   );
   return (
-    <Layout page={page} title={titled({ values: {}, errors: { ...note.errors, ...exercise.errors } }, `${plan.clientLabel}: ${plan.title}`)} description="A client's rehab plan, annotations and check-ins." isPrivate area="pt">
+    <Layout page={page} title={titled({ values: {}, errors: { ...note.errors, ...exercise.errors, ...access.errors } }, `${plan.clientLabel}: ${plan.title}`)} description="A client's rehab plan, annotations and check-ins." isPrivate area="pt">
       <p class="crumb"><a href="/pt/rehab">Rehab plans</a></p>
       {!isAdding && <Done saved={saved} detail={detail} open={open} next={next} now={now} />}
       <div class="title-row">
         <div><h1>{plan.clientLabel}</h1><p class="intro">{plan.title}, {stage(plan, now)} <Status status={today} /> {plan.isExample && <ExampleTag />}</p></div>
-        <div class="actions"><a class="button secondary" href={`${base}/preview`}>See what your client sees</a></div>
+        {!plan.clientLeftAt && <div class="actions"><a class="button secondary" href={`${base}/preview`}>See what your client sees</a></div>}
       </div>
-      {edit === "archived" && <p class="notice">Archived on {formatDate(plan.archivedAt!)}. This plan is read-only and does not count towards your cap.</p>}
+      {edit === "archived" && <p class="notice">Archived on {formatDate(plan.archivedAt!)}. This plan is read-only and does not count towards your cap.{clients && ` It will be deleted on ${formatDate(planDeletedAt(plan)!)}.`}</p>}
+      {plan.clientLeftAt && <p class="notice"><b>Your client deleted their account on {formatDate(plan.clientLeftAt)}.</b> Their check-ins are gone. <a href="#copy">Save a copy</a> of your plan and notes before they're deleted.{detail.copies.check_ins && ` ${DELETE_SAVED}`}</p>}
       {edit === "over_cap" && <CaseloadNotice status={status} />}
-      {plan.withdrawnAt && edit !== "archived" && <p class="notice"><b>Consent withdrawn on {shortDate(plan.withdrawnAt, now)}.</b> You can't see their check-ins, including any that were waiting for you. Contact them directly. When you've finished, archive the plan.</p>}
+      {plan.withdrawnAt && <p class="notice"><b>Consent withdrawn on {shortDate(plan.withdrawnAt, now)}.</b> You can't see their check-ins, including any that were waiting for you. {edit !== "archived" && "Contact them directly. When you've finished, archive the plan. "}{withdrawnText("theirs", plan.withdrawnAt, now)}{detail.copies.check_ins && ` ${DELETE_SAVED}`}</p>}
       <div class="split plan-page">
         <div class="stack-gap">
           {isNew && (
@@ -336,7 +357,8 @@ export function RehabPage({ page, detail, now, edit, status, note, exercise, sav
         </div>
         <div class="stack-gap plan-side">
           {!isNew && exercises}
-          {clients && edit !== "archived" && <ClientAccess plan={plan} clients={clients} now={now} />}
+          {clients && edit !== "archived" && <ClientAccess page={page} plan={plan} clients={clients} state={access} now={now} />}
+          {clients && <SaveCopy detail={detail} now={now} />}
           {(open.length > 0 || isNew) && facts}
         </div>
       </div>
@@ -347,7 +369,7 @@ export function RehabPage({ page, detail, now, edit, status, note, exercise, sav
       {edit !== "archived" && (
         <details class="archive" id="archive"><summary>Archive this plan</summary>
           {open.length > 0 && <p class="review">Still waiting for you: {open.map((c) => subject(c, now)).join("; ")}.</p>}
-          <p>It becomes read-only, your client can no longer check in, and it stops counting towards your cap. This cannot be undone.</p>
+          <p>It becomes read-only, your client can no longer check in, and it stops counting towards your cap. This cannot be undone.{clients && ` It's deleted after ${KEEP.archivedMonths} months, so save a copy if you may need it for longer.`}</p>
           <WriteForm action={`${base}/archive`} canWrite={page.canWrite}>
             <Ids name="open" of={open} />
             <label class="check"><input type="checkbox" name="confirm" value="yes" required /> <span>I understand this plan cannot be reopened</span></label>

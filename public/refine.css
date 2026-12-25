@@ -395,3 +395,12 @@ main.wrap > .for-pts.plain { margin-block: 3.5rem; }
 .card > form + form, .card > p + form, .card > p + .button, .entry > p + .actions, .check + .actions { margin-top: 1rem; }
 main > .card + p:not(.tell) { margin-top: 1.25rem; }
 input[readonly] { background: var(--accent-wash); }
+.plain-list, .guide { display: grid; gap: .75rem; margin-block: 1.25rem; padding-left: 1.25rem; }
+.guide { gap: 1.25rem; padding-left: 1.5rem; }
+.guide .button { margin-top: .6rem; }
+button.danger, .button.danger { background: #8f2f22; border-color: #8f2f22; color: #fff; }
+button.danger:hover, .button.danger:hover { background: #742418; border-color: #742418; }
+.links { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin-top: .75rem; }
+#copy form { margin-top: 1rem; }
+#copy form + .quiet { margin-top: .35rem; }
+.notice form, .entry > form, .entry > form + .actions, .archive + p { margin-top: .75rem; }

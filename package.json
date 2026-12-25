@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "wrangler dev --var ALLOW_WRITES:true",
-    "dev:test": "wrangler dev --var ALLOW_WRITES:true --var ACCOUNTS:on --port 8788 --host localhost:8788 --persist-to .wrangler/accounts",
+    "dev:test": "wrangler dev --var ALLOW_WRITES:true --var ACCOUNTS:on --var HAND_LINKS:on --port 8788 --host localhost:8788 --persist-to .wrangler/accounts",
     "dev:test:setup": "wrangler d1 migrations apply DB --local --persist-to .wrangler/accounts && node scripts/owner-link.ts --local",
     "types": "wrangler types",
     "typecheck": "tsc --noEmit",

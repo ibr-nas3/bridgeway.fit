@@ -10,6 +10,7 @@ import { PlanPage, PlansPage, YourPlanPage } from "./views/plans.tsx";
 import { findActivePlan, listPlans, listPts } from "./db/plans.ts";
 import { getRehabDetail, listClients } from "./db/rehab.ts";
 import { clientRows } from "./views/clients.tsx";
+import { cleanUp } from "./db/retention.ts";
 import { quotePlan } from "./domain/pricing.ts";
 import { decodeSelection, encodeSelection, SELECTION_COOKIE } from "./domain/selection.ts";
 import { accountRoutes, requireAccount, startOf } from "./routes/account.tsx";
@@ -29,7 +30,7 @@ app.use(secureHeaders({
 }));
 app.use(async (c, next) => {
   await next();
-  if (c.env.INDEXING !== "on" || /^\/(pt|client|your-plan|owner|account|join|sign-in|consent|feedback)(\/|$)/.test(c.req.path)) c.header("X-Robots-Tag", "noindex");
+  if (c.env.INDEXING !== "on" || /^\/(pt|client|your-plan|owner|cover|off|on|account|join|sign-in|consent|feedback)(\/|$)/.test(c.req.path)) c.header("X-Robots-Tag", "noindex");
   if (c.res.headers.get("Content-Type")?.startsWith("text/html")) c.header("Cache-Control", "no-store");
 });
 // One public address: www goes to the main domain. Plain http always goes to https, on the test copy too.
@@ -163,4 +164,8 @@ app.onError((error, c) => {
   return c.html(<MessagePage page={pageInfo(c)} title="Something went wrong"><p>Nothing was saved. Try again, or <a href="/contact">contact us</a>.</p></MessagePage>, 500);
 });
 
-export default app;
+/** Only an address with accounts on has anything to clean up, or a timer (wrangler.test.jsonc). */
+const scheduled: ExportedHandlerScheduledHandler<AppEnv["Bindings"]> = async (_, env) => {
+  if (env.ACCOUNTS === "on") await cleanUp(env.DB, new Date());
+};
+export default Object.assign(app, { scheduled });

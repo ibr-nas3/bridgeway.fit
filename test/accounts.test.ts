@@ -2,10 +2,10 @@ import { env as rawEnv } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import app from "../src/index.tsx";
 import { createInvite, createPt, findSession, listPtAccess } from "../src/db/accounts.ts";
-import { feedbackPath, hashToken, tokenIn } from "../src/domain/accounts.ts";
+import { CONSENT, feedbackPath, hashToken, tokenIn } from "../src/domain/accounts.ts";
 
-type Env = { DB: D1Database; INDEXING: string; ALLOW_WRITES: string; ACCOUNTS?: string; EMAIL?: unknown; FEEDBACK_TO?: string };
-const env = { ...(rawEnv as unknown as Env), ACCOUNTS: "on" };
+type Env = { DB: D1Database; INDEXING: string; ALLOW_WRITES: string; ACCOUNTS?: string; HAND_LINKS?: string; EMAIL?: unknown; FEEDBACK_TO?: string };
+const env = { ...(rawEnv as unknown as Env), ACCOUNTS: "on", HAND_LINKS: "on" };
 const db = env.DB;
 const ORIGIN = "https://bridgeway.test";
 const COOKIE = "__Host-bridgeway";
@@ -53,7 +53,7 @@ const fill = (path: string, p: Person, entry: string) => path.replace("/pt/rehab
 
 describe("who can open what", () => {
   it("opens nothing without signing in, apart from the pages that have to be public", async () => {
-    const open = ["/sign-in", "/join/:token", "/privacy", "/terms", "/contact", "/robots.txt"];
+    const open = ["/sign-in", "/sign-in/email", "/join/:token", "/privacy", "/terms", "/contact", "/robots.txt"];
     expect(routes.length).toBeGreaterThan(40);
     for (const [method, path] of routes) {
       if (open.includes(path)) continue;
@@ -77,7 +77,7 @@ describe("who can open what", () => {
   });
   it("keeps each role to its own area", async () => {
     for (const [method, path] of routes) {
-      const area = /^\/(pt|client|owner|consent)(\/|$)/.exec(path)?.[1];
+      const area = /^\/(pt|client|owner|cover|consent)(\/|$)/.exec(path)?.[1];
       if (!area) continue;
       for (const [role, session] of [["pt", a.pt], ["client", a.client], ["owner", owner]] as const) {
         if (role === area || (area === "consent" && role === "client")) continue;
@@ -198,7 +198,7 @@ describe("consent", () => {
     expect(await count("check_ins")).toBe(before);
     expect(await (await get("/consent", a.client)).text()).not.toContain("checked");
     await agree(a); await agree(a);
-    expect(await count(`consents WHERE wording LIKE '%pain scores%' AND version = 'draft-1' AND account_id = (SELECT client_account_id FROM rehab_plans WHERE id = '${a.plan}')`)).toBe(1);
+    expect(await count(`consents WHERE wording LIKE '%pain scores%' AND version = '${CONSENT.version}' AND account_id = (SELECT client_account_id FROM rehab_plans WHERE id = '${a.plan}')`)).toBe(1);
     expect((await flare(a)).headers.get("Location")).toContain("sent=1");
     expect(await count("check_ins")).toBe(before + 1);
   });
@@ -305,7 +305,7 @@ describe("the test copy", () => {
   });
   it("adds nothing to the public preview", async () => {
     const off = { ...env, ACCOUNTS: "off" };
-    for (const path of ["/sign-in", "/account", "/owner", "/feedback", "/consent", "/client", `/client/${a.plan}`, `/join/${"a".repeat(43)}`]) expect((await call("GET", path, a.pt, {}, off)).status).toBe(404);
+    for (const path of ["/sign-in", "/account", "/owner", "/cover", "/off", "/feedback", "/consent", "/client", `/client/${a.plan}`, `/join/${"a".repeat(43)}`]) expect((await call("GET", path, a.pt, {}, off)).status).toBe(404);
     expect(await (await call("GET", "/", null, {}, off)).text()).not.toMatch(/manifest|Test copy|\/feedback/);
   });
 });

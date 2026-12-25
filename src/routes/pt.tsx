@@ -1,22 +1,23 @@
 import { Hono } from "hono";
 import { currentTime, hasAccounts, pageInfo, type AppEnv, type Ctx } from "../context.ts";
-import { addClientAccount, createInvite, endAllSessions, linkClient, listClientAccess } from "../db/accounts.ts";
+import { addClientAccount, endAllSessions, linkClient, listClientAccess, setEmail } from "../db/accounts.ts";
 import { createPlan, getEntitlement, listPlans, listPts, setPlanArchived, updatePlan } from "../db/plans.ts";
-import { addExercise, addNote, archiveRehabPlan, changeExercise, createRehabPlan, editNote, getRehabDetail, listActivity, listClients, markLookedAt, removeNote, updateRehabPlan, type RehabDetail, type Reply } from "../db/rehab.ts";
+import { addExercise, addNote, archiveRehabPlan, changeExercise, createRehabPlan, editNote, getRehabDetail, listActivity, listClients, listFilesToDelete, listLeavers, markLookedAt, recordCopy, removeNote, updateRehabPlan, type RehabDetail, type Reply } from "../db/rehab.ts";
 import { canEditPlan, canStartPlan, caseloadStatus, isActive } from "../domain/caseload.ts";
 import { ukDay } from "../domain/dates.ts";
 import { currentWeek, openCheckIns } from "../domain/review.ts";
 import { penceToInput } from "../domain/money.ts";
 import type { Exercise, Pt, RehabPlan } from "../domain/types.ts";
-import { validateAnnotation, validateExercise, validatePlan, validateRehabPlan, type Form } from "../domain/validation.ts";
+import { validateAnnotation, validateEmail, validateExercise, validatePlan, validateRehabPlan, type Form } from "../domain/validation.ts";
 import type { FormState } from "../views/forms.tsx";
 import { PlanBuilderPage, PlanFormPage } from "../views/plans.tsx";
 import { clientRows, isWaiting } from "../views/clients.tsx";
 import { ExercisePage, NotePage, RehabFormPage, RehabListPage, RehabPage, TodayPage } from "../views/workspace.tsx";
 import { ClientPage } from "../views/client.tsx";
-import { InvitePage } from "../views/access.tsx";
+import { CheckInsCopy, copyName, PlanCopy } from "../views/copy.tsx";
+import { canEmailLinks, canHandLinks } from "../email.ts";
 import { MessagePage } from "../views/site.tsx";
-import { inviteLink, signedIn } from "./account.tsx";
+import { giveLink, signedIn, watch } from "./account.tsx";
 
 export const ptRoutes = new Hono<AppEnv>();
 export const readForm = async (c: Ctx) => (await c.req.parseBody({ all: true })) as Form;
@@ -48,7 +49,7 @@ ptRoutes.get("/", async (c) => {
   const pt = await currentPt(c);
   const now = await currentTime(c);
   const { entitlement, status, rows } = await rehabRows(c, pt, now);
-  return c.html(<TodayPage page={pageInfo(c)} pt={pt} entitlement={entitlement} status={status} rows={rows} now={now} />);
+  return c.html(<TodayPage page={pageInfo(c)} pt={pt} entitlement={entitlement} status={status} rows={rows} leavers={hasAccounts(c) ? await listLeavers(c.env.DB, pt.id) : []} toDelete={hasAccounts(c) ? await listFilesToDelete(c.env.DB, pt.id, now) : []} now={now} />);
 });
 
 // Client plans
@@ -179,10 +180,43 @@ ptRoutes.post("/rehab/:id/access/:action{invite|link|sign-out}", async (c) => {
     if (plan.clientAccountId) await endAllSessions(c.env.DB, plan.clientAccountId);
     return c.redirect(back, 303);
   }
-  const accountId = plan.clientAccountId ?? await addClientAccount(c.env.DB, plan.ptId, plan.id, plan.clientLabel, now);
-  if (!accountId) return c.notFound();
-  const name = open.clients.find((a) => a.account.id === accountId)?.account.name ?? plan.clientLabel;
-  return c.html(<InvitePage page={pageInfo(c)} name={name} link={inviteLink(c, await createInvite(c.env.DB, accountId, now))} back={back} />);
+  const mine = open.clients.find((a) => a.account.id === plan.clientAccountId)?.account;
+  const pt = signedIn(c);
+  let email = mine?.email ?? null;
+  // The address can only be set before the client first signs in. After that it is theirs.
+  if (canEmailLinks(c) && !mine?.joinedAt) {
+    const values = await readForm(c);
+    const result = validateEmail(values, Boolean(email) || canHandLinks(c));
+    const asked = result.ok ? result.value.email : null;
+    const taken = asked && open.clients.find((a) => a.account.email === asked && a.account.id !== mine?.id)?.account.name;
+    const error = !result.ok ? result.errors.email : asked && asked === pt.email ? "That's your own address. The link has to go to your client." : taken ? `${taken} already uses this address with you. Give them this plan instead.` : null;
+    if (error) return c.html(<RehabPage page={{ ...pageInfo(c), path: `/pt/rehab/${plan.id}` }} {...open} now={now} note={blank} exercise={blank} access={{ values, errors: { email: error } }} saved={undefined} showAll={false} />, 422);
+    email = asked ?? email;
+  }
+  const id = mine?.id ?? await addClientAccount(c.env.DB, plan.ptId, plan.id, plan.clientLabel, now);
+  if (!id) return c.notFound();
+  if (email !== (mine?.email ?? null) && !(await setEmail(c.env.DB, id, email!))) return c.redirect(back, 303);
+  return giveLink(c, { id, name: mine?.name ?? plan.clientLabel, email }, back, mine?.joinedAt ? null : pt.name);
+});
+/**
+ * A file for the PT to keep off the app. It works on archived plans and over the cap, because that is when it is
+ * needed. Check-ins are read in the same step as the client's consent, so one can't change without the other.
+ */
+ptRoutes.post("/rehab/:id/save/:what{plan|check-ins}", async (c) => {
+  if (!hasAccounts(c)) return c.notFound();
+  const pt = await currentPt(c);
+  const detail = await getRehabDetail(c.env.DB, c.req.param("id"), { ptId: pt.id });
+  if (!detail) return c.notFound();
+  const { plan } = detail;
+  const kind = c.req.param("what") === "plan" ? "plan" : "check_ins";
+  if (kind === "check_ins" && !plan.canSaveCheckIns) {
+    return c.html(<MessagePage page={pageInfo(c)} title="Check-ins can't be saved"><p>They can only be saved while your client agrees to share them.</p><p><a href={`/pt/rehab/${plan.id}#copy`}>Back to the plan</a></p></MessagePage>, 409);
+  }
+  const now = new Date();
+  await recordCopy(c.env.DB, plan.id, kind, now);
+  await watch(c, "copies", pt.id, "One PT has saved a lot of copies in the last hour.");
+  c.header("Content-Disposition", `attachment; filename="${copyName(kind, plan.id, now)}"`);
+  return c.html(kind === "plan" ? <PlanCopy detail={detail} ptName={pt.displayName} now={now} /> : <CheckInsCopy detail={detail} ptName={pt.displayName} now={now} />);
 });
 // Allowed over the cap too: it adds no activity, and a PT must always be able to deal with what a client sent.
 ptRoutes.post("/rehab/:id/looked", async (c) => {

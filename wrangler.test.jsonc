@@ -17,5 +17,9 @@
   ],
   // App feedback goes to the FEEDBACK_TO secret.
   "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["hello@bridgeway.fit"] }],
-  "vars": { "INDEXING": "off", "ALLOW_WRITES": "true", "ACCOUNTS": "on" }
+  // Deletes what is past its time, late in the evening, so it goes on the date the app shows (src/domain/retention.ts).
+  "triggers": { "crons": ["50 22 * * *"] },
+  // HAND_LINKS lets a link be shown to pass on by hand, because invented clients have no email. Never set it for real clients.
+  // Bridgeway emails links once the RESEND_EMAIL_TOKEN secret is set.
+  "vars": { "INDEXING": "off", "ALLOW_WRITES": "true", "ACCOUNTS": "on", "HAND_LINKS": "on" }
 }

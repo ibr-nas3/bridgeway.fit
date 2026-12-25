@@ -12,7 +12,12 @@ export const clientRoutes = new Hono<AppEnv>();
 
 /** With accounts on, only the client's own plans exist. */
 const load = (c: Ctx, id: string) => getRehabDetail(c.env.DB, id, hasAccounts(c) ? { clientAccountId: signedIn(c).id } : "preview");
-const hasAgreed = async (c: Ctx) => !hasAccounts(c) || (await getConsent(c.env.DB, signedIn(c).id)).givenAt !== null;
+/** Agreeing to older wording isn't enough to send something new. */
+async function hasAgreed(c: Ctx): Promise<boolean> {
+  if (!hasAccounts(c)) return true;
+  const consent = await getConsent(c.env.DB, signedIn(c).id);
+  return consent.givenAt !== null && !consent.isOutdated;
+}
 
 clientRoutes.get("/", async (c) => {
   if (!hasAccounts(c)) return c.notFound();

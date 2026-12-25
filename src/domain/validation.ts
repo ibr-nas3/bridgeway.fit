@@ -182,7 +182,16 @@ export function validateFeedback(form: Form): Result<{ kind: FeedbackKind; body:
   const r = new Reader(form);
   return r.done({ kind: r.choice("kind", "good, bad or an idea", Object.keys(FEEDBACK_KINDS) as FeedbackKind[]), body: r.text("body", "a few words", 2000) });
 }
-export function validateName(form: Form): Result<{ name: string }> {
+/** `isOptional` where a link can be passed on by hand instead. */
+export function validateEmail(form: Form, isOptional = false): Result<{ email: string | null }> {
   const r = new Reader(form);
-  return r.done({ name: r.text("name", "a name", 60) });
+  const email = r.text("email", "an email address", 254, !isOptional).toLowerCase();
+  if (email && !/^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[a-z0-9-]{2,}$/.test(email)) r.errors.email = "Enter an email address, such as name@example.com.";
+  return r.done({ email: email || null });
+}
+export function validatePerson(form: Form, isEmailOptional: boolean): Result<{ name: string; email: string | null }> {
+  const r = new Reader(form);
+  const name = r.text("name", "a name", 60);
+  const email = validateEmail(form, isEmailOptional);
+  return email.ok && !r.errors.name ? { ok: true, value: { name, email: email.value.email } } : { ok: false, errors: { ...r.errors, ...(email.ok ? {} : email.errors) } };
 }

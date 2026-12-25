@@ -1,19 +1,23 @@
-import { CONSENT, DEVICE_LINK_MINUTES, FEEDBACK_KINDS, INVITE_DAYS, SESSION_DAYS, type Account } from "../domain/accounts.ts";
-import type { Access, AppFeedback, ConsentState } from "../db/accounts.ts";
-import { formatTime, shortDate } from "../domain/dates.ts";
-import type { RehabPlan } from "../domain/types.ts";
+import { CONSENT, DEVICE_LINK_MINUTES, FEEDBACK_KINDS, INVITE_DAYS, REQUESTED_LINK_MINUTES, SESSION_DAYS, type Account } from "../domain/accounts.ts";
+import type { Access, ConsentState } from "../db/accounts.ts";
+import { shortDate } from "../domain/dates.ts";
+import { KEEP, plusDays, withdrawnText } from "../domain/retention.ts";
+import type { Copies, RehabPlan } from "../domain/types.ts";
 import { Choices, ErrorSummary, Field, Submit, titled, WriteForm, type FormState } from "./forms.tsx";
+import type { Child } from "hono/jsx";
 import { Layout, Saved, type PageInfo } from "./layout.tsx";
 import { Urgent } from "./rehab.tsx";
 
-const ROLE = { owner: "the person who runs Bridgeway", pt: "a PT", client: "a client" } as const;
-const areaOf = (account: Account | null) => (account?.role === "pt" ? "pt" : "client");
+const ROLE = { owner: "the person who runs Bridgeway", cover: "the person who covers for the owner", pt: "a PT", client: "a client" } as const;
+export const areaOf = (account: Account | null) => (account?.role === "pt" ? "pt" : "client");
 const whoToAsk = "Ask the person who sent it for a new one. If you're a client, that's your PT.";
 
-export function SignInPage({ page, error }: { page: PageInfo; error?: string }) {
+const NO_STATE: FormState = { values: {}, errors: {} };
+export function SignInPage({ page, error, emailState = NO_STATE, isAsked }: { page: PageInfo; error?: string; emailState?: FormState; /** They have just asked for a new link. */ isAsked?: boolean }) {
   return (
-    <Layout page={page} title={error ? "Error: Sign in" : "Sign in"} description="Open Bridgeway with your private link." isPrivate area="client" narrow>
+    <Layout page={page} title={error || emailState.errors.email ? "Error: Sign in" : "Sign in"} description="Open Bridgeway with your private link." isPrivate area="client" narrow>
       <h1>Sign in with your link</h1>
+      <Saved message={isAsked ? `If that address has an account, a new link is on its way. It works for ${REQUESTED_LINK_MINUTES} minutes. Check your spam folder too.` : undefined} />
       <p class="intro">Bridgeway has no passwords. Open the private link you were sent, on the device you want to use.</p>
       <form method="post" action="/sign-in" class="card" novalidate>
         <div class="field">
@@ -24,7 +28,13 @@ export function SignInPage({ page, error }: { page: PageInfo; error?: string }) 
         </div>
         <button>Continue</button>
       </form>
-      <p>No link, or it has stopped working? {whoToAsk}</p>
+      {page.links.email && <section class="card" aria-labelledby="new-link"><h2 id="new-link">Get a new link</h2>
+        <form method="post" action="/sign-in/email" novalidate>
+          <Field state={emailState} name="email" label="Your email address" hint="The one your invite was sent to." maxlength={254} />
+          <button class="secondary">Email me a new link</button>
+        </form>
+      </section>}
+      <p>{page.links.email ? "Still stuck?" : "No link, or it has stopped working?"} {whoToAsk}</p>
     </Layout>
   );
 }
@@ -66,6 +76,15 @@ export const InvitePage = ({ page, name, link, back, isDevice }: { page: PageInf
   </Layout>
 );
 
+export const LinkSentPage = ({ page, name, email, back }: { page: PageInfo; name: string; email: string; back: string }) => (
+  <Layout page={page} title="Link sent" description="A private link was emailed." isPrivate area={areaOf(page.account)} narrow>
+    <h1>Link sent to {name}</h1>
+    <p class="intro">It went to <b>{email}</b>. Only they can see it.</p>
+    <p>It works once, within {INVITE_DAYS} days. Any earlier unused link has stopped working. If it doesn't arrive, ask them to check their spam folder.</p>
+    <p><a class="button" href={back}>Done</a></p>
+  </Layout>
+);
+
 export const ClientStartPage = ({ page, plans }: { page: PageInfo; plans: RehabPlan[] }) => (
   <Layout page={page} title="Your rehab plans" description="Your rehab plans." isPrivate area="client" narrow>
     <h1>Your rehab plans</h1>
@@ -78,6 +97,7 @@ export const ConsentPage = ({ page, consent, error, now }: { page: PageInfo; con
   <Layout page={page} title={error ? "Error: Before you check in" : "Before you check in"} description="Choose whether to share check-ins with your PT." isPrivate area="client" narrow>
     <h1>Before you check in</h1>
     <p class="notice"><strong>Draft wording.</strong> For the test with invented clients only.</p>
+    {consent.isOutdated && <p>The wording has changed since you agreed. Please read it again and choose.</p>}
     {consent.withdrawnAt && <p>You withdrew your consent on {shortDate(consent.withdrawnAt, now)}.</p>}
     <dl class="consent">{CONSENT.points.map(([title, text]) => <div><dt>{title}</dt><dd>{text}</dd></div>)}</dl>
     <p><a href="/privacy">Read the draft privacy notice</a></p>
@@ -90,22 +110,30 @@ export const ConsentPage = ({ page, consent, error, now }: { page: PageInfo; con
   </Layout>
 );
 
-export function AccountPage({ page, account, consent, saved, now }: { page: PageInfo; account: Account; /** Clients only. */ consent: ConsentState | null; saved: string | undefined; now: Date }) {
+const copiesText = ({ plan, check_ins }: Copies, now: Date) =>
+  check_ins ? `Your PT last saved a copy of your check-ins on ${shortDate(check_ins, now)}${plan ? `, and of your plan and notes on ${shortDate(plan, now)}` : ""}.`
+    : plan ? `Your PT last saved a copy of your plan and notes on ${shortDate(plan, now)}. They haven't saved your check-ins.` : "Your PT hasn't saved a copy of anything.";
+
+export function AccountPage({ page, account, client, saved, now }: { page: PageInfo; account: Account; client: { consent: ConsentState; copies: Copies } | null; saved: string | undefined; now: Date }) {
+  const consent = client?.consent;
   return (
     <Layout page={page} title="Account" description="Your account, devices and consent." isPrivate area={areaOf(account)} narrow>
       <h1>Account</h1>
-      <Saved message={saved === "withdrawn" ? "Consent withdrawn. Your PT can no longer open your check-ins." : saved === "agreed" ? "Thank you. You can check in now." : undefined} />
+      <Saved message={saved === "withdrawn" ? `Consent withdrawn. Your PT can no longer open your check-ins. We'll delete them on ${shortDate(plusDays(now.toISOString(), KEEP.withdrawnDays), now)} unless you agree again.` : saved === "agreed" ? "Thank you. You can check in now." : undefined} />
       <p class="intro">You're signed in as <b>{account.name}</b>, {ROLE[account.role]}.</p>
-      {consent && (
+      {client && consent && (
         <section class="card" aria-labelledby="consent"><h2 id="consent">Sharing check-ins with your PT</h2>
+          <p>{copiesText(client.copies, now)}</p>
           {consent.givenAt ? <>
             <p>You agreed on {shortDate(consent.givenAt, now)}.</p>
+            {consent.isOutdated && <p>The wording has changed since. <a href="/consent">Read it and choose again</a> before you next check in.</p>}
             <details class="archive"><summary>Withdraw consent</summary>
-              <p>You won't be able to send check-ins, and your PT can no longer open the ones you've sent. They'll see that you've withdrawn. Nothing is deleted: to ask for that, use the <a href="/contact">contact page</a>.</p>
+              <p>You won't be able to send check-ins, and your PT can no longer open the ones you've sent. They'll see that you've withdrawn. We delete your check-ins after {KEEP.withdrawnDays} days unless you agree again.</p>
+              {client.copies.check_ins && <p>We can't take back the copy your PT saved. We'll tell them to delete it, unless the law lets them keep it.</p>}
               <form method="post" action="/consent/withdraw"><button class="secondary">Withdraw my consent</button></form>
             </details>
           </> : <>
-            <p>{consent.withdrawnAt ? `You withdrew your consent on ${shortDate(consent.withdrawnAt, now)}. Check-ins are off.` : "You haven't agreed yet, so check-ins are off."}</p>
+            <p>{consent.withdrawnAt ? `You withdrew your consent on ${shortDate(consent.withdrawnAt, now)}. Check-ins are off. ${withdrawnText("yours", consent.withdrawnAt, now)}` : "You haven't agreed yet, so check-ins are off."}</p>
             <p><a class="button" href="/consent">Read and decide</a></p>
           </>}
         </section>
@@ -129,20 +157,65 @@ export function AccountPage({ page, account, consent, saved, now }: { page: Page
         <form method="post" action="/account/device"><button class="secondary">Make a link for another device</button></form>
       </section>
       <section class="card" aria-labelledby="out"><h2 id="out">Sign out</h2>
-        <p>There's no password, so you'll need a new private link to get back in on this device{account.role === "client" ? ". Your PT can send you one" : account.role === "pt" ? ". The person who invited you can send you one" : ""}.</p>
+        <p>There's no password, so you'll need a new private link to get back in on this device{account.email && page.links.email ? `. You can ask for one on the sign-in page, and we'll email it to ${account.email}` : account.role === "client" ? ". Your PT can send you one" : account.role === "pt" ? ". The person who invited you can send you one" : ""}.</p>
         <form method="post" action="/account/sign-out" class="actions"><button class="secondary">Sign out here</button><button class="secondary" name="where" value="everywhere">Sign out on every device</button></form>
       </section>
+      {account.role === "client" && <section class="card" aria-labelledby="delete"><h2 id="delete">Delete your account</h2>
+        <p>You can do this at any time. You don't need to ask anyone.</p>
+        <p><a href="/account/delete">Delete my account</a></p>
+      </section>}
     </Layout>
   );
 }
 
+const GOES = {
+  own: ["You're signed out everywhere, and your account and check-ins are deleted now.", "Your PT can read their own plan and notes for another 30 days. Then those are deleted too.", "If your PT has saved a copy outside Bridgeway, we can't take it back. We'll tell them to delete your check-ins from it, unless the law lets them keep them.", "If you agreed to share check-ins, we keep proof of that for 6 years: your name, the wording and the dates. It says nothing about your health."],
+  client: ["They're signed out everywhere, and their account and check-ins are deleted now.", "Their PT can read their own plan and notes for another 30 days. Then those are deleted too.", "If they agreed to share check-ins, proof of that is kept for 6 years: their name, the wording and the dates."],
+  pt: ["The PT and all of their clients are signed out, and their accounts are deleted now.", "Every rehab plan, note, check-in and client plan of theirs is deleted now. Nobody gets 30 days to save a copy.", "Proof that clients agreed is kept for 6 years: names, the wording and the dates."],
+} as const;
+/** The same second step for everyone, so nothing is ever deleted by one tap. */
+export function DeletePage({ page, what, name, action, back, error }: { page: PageInfo; what: keyof typeof GOES; name: string; action: string; back: string; error?: string }) {
+  const title = what === "own" ? "Delete your account" : `Delete ${name}`;
+  return (
+    <Layout page={page} title={error ? `Error: ${title}` : title} description="Delete an account." isPrivate area={areaOf(page.account)} narrow>
+      <h1>{title}</h1>
+      <p class="intro">This can't be undone.</p>
+      <ul class="plain-list">{GOES[what].map((line) => <li>{line}</li>)}</ul>
+      <form method="post" action={action} class="card" novalidate>
+        {error && <p class="error" id="confirm-error">{error}</p>}
+        <label class="check"><input type="checkbox" name="confirm" value="yes" aria-describedby={error ? "confirm-error" : undefined} aria-invalid={error ? "true" : undefined} /> <span>{what === "own" ? "I want to delete my account" : "I want to delete this"}</span></label>
+        <div class="actions"><button class="danger">{what === "own" ? "Delete my account" : "Delete"}</button><a class="button secondary" href={back}>Keep it</a></div>
+      </form>
+    </Layout>
+  );
+}
+export const DeletedPage = ({ page }: { page: PageInfo }) => (
+  <Layout page={page} title="Your account is deleted" description="Your account is deleted." isPrivate area="client" narrow>
+    <h1>Your account is deleted</h1>
+    <p class="intro">You're signed out, and your check-ins are gone. Your PT's own notes will be deleted in 30 days.</p>
+    <p>To carry on with your rehab, contact your PT directly. You can close this page.</p>
+  </Layout>
+);
+
 /** Where someone's sign-in has got to, in one line. */
 export const accessText = (a: Access, now: Date) =>
-  a.inviteUntil ? `Private link sent, not used yet. It works until ${shortDate(a.inviteUntil, now)}.${a.lastUsedAt ? ` Last used ${shortDate(a.lastUsedAt, now)}.` : ""}`
+  a.inviteUntil ? `Private link ${a.account.email ? `sent to ${a.account.email}` : "made"}, not used yet. It works until ${shortDate(a.inviteUntil, now)}.${a.lastUsedAt ? ` Last used ${shortDate(a.lastUsedAt, now)}.` : ""}`
     : a.lastUsedAt ? `Signed in. Last used ${shortDate(a.lastUsedAt, now)}.` : "Not signed in on any device.";
 
+/** The address can be corrected until they first sign in. From then on only they get their links. */
+export function InviteFields({ page, account, state, prefix, isAgain, children }: { page: PageInfo; account: Account | null; state: FormState; prefix: string; /** They have been invited before. */ isAgain?: boolean; children?: Child }) {
+  const { email, hand } = page.links;
+  const canSet = email && !account?.joinedAt;
+  const isByHand = hand && !account?.email;
+  const shown = state.errors.email ? state : { values: { email: account?.email ?? "" }, errors: {} };
+  return <>
+    {canSet && <Field state={shown} name="email" prefix={prefix} label="Their email address" hint={isByHand ? "Leave it empty for an invented client, and you'll get a link to pass on." : "Their own, so that only they get the link."} maxlength={254} required={!hand} />}
+    <button class={isAgain ? "secondary" : undefined}>{children ?? (isByHand ? "Make a new private link" : "Email a new link")}{isAgain && account && <span class="vh"> for {account.name}</span>}</button>
+  </>;
+}
+
 /** On the rehab plan page: who can open this plan as the client. */
-export function ClientAccess({ plan, clients, now }: { plan: RehabPlan; clients: Access[]; now: Date }) {
+export function ClientAccess({ page, plan, clients, state, now }: { page: PageInfo; plan: RehabPlan; clients: Access[]; state: FormState; now: Date }) {
   const base = `/pt/rehab/${plan.id}/access`;
   const mine = clients.find((a) => a.account.id === plan.clientAccountId);
   return (
@@ -150,13 +223,13 @@ export function ClientAccess({ plan, clients, now }: { plan: RehabPlan; clients:
       {mine ? <>
         <p>{accessText(mine, now)}</p>
         <p>{plan.withdrawnAt ? `Withdrew consent on ${shortDate(plan.withdrawnAt, now)}.` : mine.consentedAt ? `Agreed to share check-ins on ${shortDate(mine.consentedAt, now)}.` : "Hasn't agreed to share check-ins yet, so they can only read the plan."}</p>
-        <form method="post" action={`${base}/invite`}><button class="secondary">Make a new private link</button></form>
+        <form method="post" action={`${base}/invite#access`} novalidate><InviteFields page={page} account={mine.account} state={state} prefix="i-" isAgain /></form>
         {(mine.lastUsedAt || mine.inviteUntil) && <details class="archive"><summary>Lost phone?</summary>
           <p>This signs them out on every device and stops any unused link.</p>
           <form method="post" action={`${base}/sign-out`}><button class="secondary">Sign them out everywhere</button></form></details>}
       </> : <>
-        <p>{plan.clientLabel} can't open this plan yet. Make a private link and send it to them.</p>
-        <form method="post" action={`${base}/invite`}><button>Invite {plan.clientLabel}</button></form>
+        <p>{plan.clientLabel} can't open this plan yet.{page.links.email ? " Bridgeway emails their private link straight to them, so you won't see it." : " Make a private link and send it to them."}</p>
+        <form method="post" action={`${base}/invite#access`} novalidate><InviteFields page={page} account={null} state={state} prefix="i-">Invite {plan.clientLabel}</InviteFields></form>
         {clients.length > 0 && <details class="archive"><summary>They already use Bridgeway with you</summary>
           <form method="post" action={`${base}/link`}>
             <div class="field"><label for="client">Which client?</label><select id="client" name="client">{clients.map(({ account }) => <option value={account.id}>{account.name}</option>)}</select></div>
@@ -189,39 +262,6 @@ export function FeedbackPage({ page, from, state, sent }: { page: PageInfo; from
         <Field state={state} name="body" label="What happened, or what would you change?" hint="Leave out anything about a client's health." maxlength={2000} multiline />
         <Submit>Send to Bridgeway</Submit>
       </WriteForm>
-    </Layout>
-  );
-}
-
-export function OwnerPage({ page, pts, feedback, state, saved, now }: { page: PageInfo; pts: Access[]; feedback: AppFeedback[]; state: FormState; saved: string | undefined; now: Date }) {
-  return (
-    <Layout page={page} title={titled(state, "Running the test")} description="PT accounts and app feedback." isPrivate area="client">
-      <h1>Running the test</h1>
-      <Saved message={saved === "out" ? "Signed out on every device. Any unused link has stopped working." : undefined} />
-      <p class="intro">Invite PTs and read what people think. Clients' check-ins aren't shown here.</p>
-      <div class="split">
-        <section class="card" aria-labelledby="feedback"><h2 id="feedback">App feedback{feedback.length > 0 && ` (${feedback.length})`}</h2>
-          {feedback.length === 0 && <p>Nothing yet. Every page has a "Tell us what you think" link.</p>}
-          <div class="note-list">{feedback.map((f) => <div class="entry"><p><b>{FEEDBACK_KINDS[f.kind]}</b> <time datetime={f.createdAt}>{shortDate(f.createdAt, now)}, {formatTime(f.createdAt)}</time></p><p class="words">{f.body}</p><p class="quiet">{f.name}, {f.role === "pt" ? "PT" : f.role}. {pageName(f.path)}.</p></div>)}</div>
-        </section>
-        <div class="stack-gap">
-          <section class="card" aria-labelledby="pts"><h2 id="pts">PTs</h2>
-            {pts.length === 0 && <p>No PTs yet.</p>}
-            {pts.map((a) => <div class="entry"><p><b>{a.account.name}</b></p><p>{accessText(a, now)}</p>
-              <div class="actions">
-                <form method="post" action={`/owner/pts/${a.account.id}/invite`}><button class="secondary">New private link<span class="vh"> for {a.account.name}</span></button></form>
-                <form method="post" action={`/owner/pts/${a.account.id}/sign-out`}><button class="secondary">Sign out everywhere<span class="vh">: {a.account.name}</span></button></form>
-              </div></div>)}
-          </section>
-          <section class="card" aria-labelledby="add"><h2 id="add">Add a PT</h2>
-            <ErrorSummary errors={state.errors} />
-            <WriteForm action="/owner/pts" canWrite={page.canWrite}>
-              <Field state={state} name="name" label="Name" hint="Their clients see it when they choose a client plan." maxlength={60} />
-              <Submit>Add and make a private link</Submit>
-            </WriteForm>
-          </section>
-        </div>
-      </div>
     </Layout>
   );
 }

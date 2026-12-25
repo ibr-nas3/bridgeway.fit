@@ -24,7 +24,13 @@ export interface RehabPlan {
   aboveCap: string; aboveCapAt: string | null;
   /** Null until the PT invites the client. */ clientAccountId: string | null;
   /** Set while the client's consent is withdrawn, when the PT cannot see their check-ins. */ withdrawnAt: string | null;
+  /** When the client deleted their account. The plan and notes are the PT's to read for 30 days more. */ clientLeftAt: string | null;
+  /** When that plan and those notes are deleted. */ keptUntil: string | null;
+  /** Whether a PT may save the check-ins off the app now. The client has to agree to today's wording, or be the invented example. */ canSaveCheckIns: boolean;
 }
+export type CopyKind = "plan" | "check_ins";
+/** When a PT last asked for each kind of file. */
+export type Copies = Record<CopyKind, string | null>;
 export interface Exercise {
   id: string; name: string; sets: number; reps: string; tempo: string; /** The PT's own instructions. */ how: string;
   status: ExerciseStatus; /** When the dose or status last changed. */ changedAt: string | null;

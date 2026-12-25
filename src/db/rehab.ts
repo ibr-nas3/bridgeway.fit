@@ -1,14 +1,16 @@
 import type { PlanActivity } from "../domain/caseload.ts";
 import { dose, exerciseChange, planChange } from "../domain/changes.ts";
 import { needsLook } from "../domain/review.ts";
-import type { Annotation, CheckIn, CheckInMethod, Exercise, ExerciseStatus, RehabPlan } from "../domain/types.ts";
+import { CONSENT } from "../domain/accounts.ts";
+import { KEEP } from "../domain/retention.ts";
+import type { Annotation, CheckIn, CheckInMethod, Copies, CopyKind, Exercise, ExerciseStatus, RehabPlan } from "../domain/types.ts";
 import type { CheckInInput, ExerciseInput, RehabPlanInput } from "../domain/validation.ts";
 
 interface RehabRow {
   id: string; pt_id: string; client_label: string; title: string; goal: string; start_date: string;
   sessions_per_week: number; pain_cap: number; check_in_every_days: number; feedback_methods: string;
   is_example: number; created_at: string; archived_at: string | null; above_cap: string; above_cap_at: string | null;
-  client_account_id: string | null; withdrawn_at: string | null;
+  client_account_id: string | null; withdrawn_at: string | null; client_left_at: string | null; kept_until: string | null; can_save_check_ins: number;
 }
 const toRehab = (r: RehabRow): RehabPlan => {
   const methods = JSON.parse(r.feedback_methods) as CheckInMethod[];
@@ -18,7 +20,7 @@ const toRehab = (r: RehabRow): RehabPlan => {
     // A client can always say something is worse, whatever an older plan was saved with.
     methods: methods.includes("flare_up") ? methods : [...methods, "flare_up"],
     isExample: r.is_example === 1, createdAt: r.created_at, archivedAt: r.archived_at, aboveCap: r.above_cap, aboveCapAt: r.above_cap_at,
-    clientAccountId: r.client_account_id, withdrawnAt: r.withdrawn_at,
+    clientAccountId: r.client_account_id, withdrawnAt: r.withdrawn_at, clientLeftAt: r.client_left_at, keptUntil: r.kept_until, canSaveCheckIns: r.can_save_check_ins === 1,
   };
 };
 interface CheckInRow {
@@ -30,9 +32,14 @@ const toCheckIn = (c: CheckInRow, plan: RehabPlan): CheckIn => ({
   painCap: c.pain_cap ?? plan.painCap, lookedAt: c.looked_at, answeredBy: c.answered_by,
 });
 
-const PLAN = "r.*, (SELECT withdrawn_at FROM withdrawn_plans WHERE rehab_plan_id = r.id) AS withdrawn_at";
-/** Added to every check-in query a PT's page uses. Nothing is deleted, and the client still sees their own. */
+const PLAN = `r.*, (SELECT withdrawn_at FROM withdrawn_plans WHERE rehab_plan_id = r.id) AS withdrawn_at,
+  ((r.is_example = 1 AND r.client_account_id IS NULL AND r.client_left_at IS NULL)
+    OR EXISTS (SELECT 1 FROM consents WHERE account_id = r.client_account_id AND withdrawn_at IS NULL AND version = '${CONSENT.version}')) AS can_save_check_ins`;
+/** Added to every check-in query a PT's page uses. The client still sees their own until they are deleted. */
 const VISIBLE = "rehab_plan_id NOT IN (SELECT rehab_plan_id FROM withdrawn_plans)";
+
+interface CopyRow { kind: CopyKind; saved_at: string }
+const toCopies = (rows: CopyRow[]): Copies => ({ plan: null, check_ins: null, ...Object.fromEntries(rows.map((r) => [r.kind, r.saved_at])) });
 
 const daysBefore = (now: Date, days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
 
@@ -74,20 +81,21 @@ export async function listActivity(db: D1Database, ptId: string, now: Date): Pro
   return [...byId.values()];
 }
 
-export interface RehabDetail { plan: RehabPlan; exercises: Exercise[]; annotations: Annotation[]; checkIns: CheckIn[] }
+export interface RehabDetail { plan: RehabPlan; exercises: Exercise[]; annotations: Annotation[]; checkIns: CheckIn[]; copies: Copies }
 
 /** Whose plan it has to be. "preview" is only for the public site, and never opens a plan that has a client account. */
 export type Scope = { ptId: string } | { clientAccountId: string } | "preview";
 
 /** Null unless the plan belongs to whoever is asking. Annotations and check-ins come newest first. Removed annotations are left out. */
 export async function getRehabDetail(db: D1Database, id: string, scope: Scope): Promise<RehabDetail | null> {
-  const [owned, who] = scope === "preview" ? ["r.client_account_id IS NULL AND ?2 = 1", 1] : "ptId" in scope ? ["r.pt_id = ?2", scope.ptId] : ["r.client_account_id = ?2", scope.clientAccountId];
+  const [owned, who] = scope === "preview" ? ["r.client_account_id IS NULL AND r.client_left_at IS NULL AND ?2 = 1", 1] : "ptId" in scope ? ["r.pt_id = ?2", scope.ptId] : ["r.client_account_id = ?2", scope.clientAccountId];
   const visible = typeof scope === "object" && "ptId" in scope ? ` AND ${VISIBLE}` : "";
-  const [plans, exercises, annotations, checkIns] = await db.batch([
+  const [plans, exercises, annotations, checkIns, copies] = await db.batch([
     db.prepare(`SELECT ${PLAN} FROM rehab_plans r WHERE r.id = ?1 AND (${owned})`).bind(id, who),
     db.prepare("SELECT id, name, sets, reps, tempo, how, status, changed_at FROM rehab_exercises WHERE rehab_plan_id = ? ORDER BY position, id").bind(id),
     db.prepare("SELECT * FROM weekly_annotations WHERE rehab_plan_id = ? AND removed_at IS NULL ORDER BY logged_at DESC, rowid DESC").bind(id),
     db.prepare(`SELECT * FROM check_ins WHERE rehab_plan_id = ?${visible} ORDER BY logged_at DESC, rowid DESC`).bind(id),
+    db.prepare("SELECT kind, MAX(saved_at) AS saved_at FROM saved_copies WHERE rehab_plan_id = ? GROUP BY kind").bind(id),
   ]);
   const row = plans!.results[0] as RehabRow | undefined;
   if (!row) return null;
@@ -99,7 +107,36 @@ export async function getRehabDetail(db: D1Database, id: string, scope: Scope): 
     annotations: (annotations!.results as { id: string; week_number: number; exercise_id: string | null; exercise_name: string | null; change: string; body: string; logged_at: string; edited_at: string | null }[])
       .map((a) => ({ id: a.id, week: a.week_number, exerciseId: a.exercise_id, exerciseName: a.exercise_name, change: a.change, body: a.body, loggedAt: a.logged_at, editedAt: a.edited_at })),
     checkIns: (checkIns!.results as CheckInRow[]).map((c) => toCheckIn(c, plan)),
+    copies: toCopies(copies!.results as CopyRow[]),
   };
+}
+
+/** Notes that a PT asked for a file, so the client can be told and the PT can be reminded to delete it. */
+export async function recordCopy(db: D1Database, planId: string, kind: CopyKind, now: Date) {
+  await db.prepare("INSERT INTO saved_copies (id, rehab_plan_id, kind, saved_at) VALUES (?, ?, ?, ?)").bind(crypto.randomUUID(), planId, kind, now.toISOString()).run();
+}
+/** When this client's PT last saved each kind of file, across all of their plans. */
+export async function listCopiesOf(db: D1Database, clientAccountId: string): Promise<Copies> {
+  const { results } = await db.prepare("SELECT s.kind, MAX(s.saved_at) AS saved_at FROM saved_copies s JOIN rehab_plans r ON r.id = s.rehab_plan_id WHERE r.client_account_id = ? GROUP BY s.kind").bind(clientAccountId).all<CopyRow>();
+  return toCopies(results);
+}
+export interface Leaver { id: string; clientLabel: string; keptUntil: string; archivedAt: string; /** They have to be told to delete it. */ hasSavedCheckIns: boolean }
+/** Clients of this PT who deleted their account, whose plan the PT has not saved since. */
+export async function listLeavers(db: D1Database, ptId: string): Promise<Leaver[]> {
+  const { results } = await db.prepare(
+    `SELECT id, client_label, kept_until, archived_at, EXISTS (SELECT 1 FROM saved_copies WHERE rehab_plan_id = r.id AND kind = 'check_ins') AS has_check_ins FROM rehab_plans r
+     WHERE pt_id = ? AND client_left_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM saved_copies WHERE rehab_plan_id = r.id AND kind = 'plan' AND saved_at >= r.client_left_at) ORDER BY client_left_at, id`,
+  ).bind(ptId).all<{ id: string; client_label: string; kept_until: string; archived_at: string; has_check_ins: number }>();
+  return results.map((r) => ({ id: r.id, clientLabel: r.client_label, keptUntil: r.kept_until, archivedAt: r.archived_at, hasSavedCheckIns: r.has_check_ins === 1 }));
+}
+
+/** Archived plans whose client withdrew in the last 30 days, after the PT had saved their check-ins. Today has no other sign of them. */
+export async function listFilesToDelete(db: D1Database, ptId: string, now: Date): Promise<{ id: string; clientLabel: string }[]> {
+  const { results } = await db.prepare(
+    `SELECT r.id, r.client_label AS clientLabel FROM rehab_plans r JOIN withdrawn_plans w ON w.rehab_plan_id = r.id
+     WHERE r.pt_id = ? AND r.archived_at IS NOT NULL AND w.withdrawn_at > ? AND EXISTS (SELECT 1 FROM saved_copies WHERE rehab_plan_id = r.id AND kind = 'check_ins') ORDER BY w.withdrawn_at, r.id`,
+  ).bind(ptId, daysBefore(now, KEEP.withdrawnDays)).all<{ id: string; clientLabel: string }>();
+  return results;
 }
 
 /** Every rehab plan one client has, newest first. */
@@ -229,7 +266,8 @@ export async function addCheckIn(db: D1Database, plan: RehabPlan, method: CheckI
      WHERE NOT EXISTS (
        SELECT 1 FROM (SELECT * FROM check_ins WHERE rehab_plan_id = ?2 ORDER BY logged_at DESC, rowid DESC LIMIT 1)
        WHERE method = ?3 AND answers = ?4 AND note = ?5 AND logged_at > ?9 AND looked_at IS NULL)
-       AND (?10 = 0 OR EXISTS (SELECT 1 FROM consents k JOIN rehab_plans r ON r.client_account_id = k.account_id WHERE r.id = ?2 AND k.withdrawn_at IS NULL))`,
+       AND (?10 = 0 OR EXISTS (SELECT 1 FROM consents k JOIN rehab_plans r ON r.client_account_id = k.account_id WHERE r.id = ?2 AND k.withdrawn_at IS NULL))
+       AND EXISTS (SELECT 1 FROM rehab_plans WHERE id = ?2 AND archived_at IS NULL)`,
   ).bind(crypto.randomUUID(), plan.id, method, answers, input.note, now.toISOString(), plan.painCap,
     needsLook({ method, answers: input.answers, note: input.note, painCap: plan.painCap }) ? 1 : 0, repeatSince(now), needsConsent ? 1 : 0).run();
 }

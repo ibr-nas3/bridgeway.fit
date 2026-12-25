@@ -7,6 +7,8 @@ export interface AppEnv {
     DB: D1Database; INDEXING: string; ALLOW_WRITES: string;
     /** "on" makes everyone sign in. Anything else is the public preview. */ ACCOUNTS?: string;
     /** Where app feedback is sent as well as saved. Both are needed. */ EMAIL?: SendEmail; FEEDBACK_TO?: string;
+    /** Lets Bridgeway email people their links, through Resend. */ RESEND_EMAIL_TOKEN?: string;
+    /** "on" lets a link be shown to pass on by hand. Only for a test with invented clients. */ HAND_LINKS?: string;
   };
   Variables: { account: Account | null };
 }
@@ -31,5 +33,5 @@ export async function currentTime(c: Ctx): Promise<Date> {
 
 export function pageInfo(c: Ctx): PageInfo {
   const url = new URL(c.req.url);
-  return { origin: url.origin, path: url.pathname, indexing: c.env.INDEXING === "on", canWrite: canWrite(c), hasAccounts: hasAccounts(c), account: c.get("account") ?? null };
+  return { origin: url.origin, path: url.pathname, indexing: c.env.INDEXING === "on", canWrite: canWrite(c), hasAccounts: hasAccounts(c), account: c.get("account") ?? null, links: { email: Boolean(c.env.RESEND_EMAIL_TOKEN), hand: c.env.HAND_LINKS === "on" } };
 }
