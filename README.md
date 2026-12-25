@@ -13,6 +13,19 @@ npm run dev          # http://localhost:8787, with writes switched on
 
 `npm run typecheck` and `npm test` check it. Run `npm run types` first on a fresh copy.
 
+## Try it with accounts
+
+A practice copy where people sign in, with its own database, so it never touches the example data above.
+
+```sh
+npm run dev:test:setup   # makes the database and prints your private link
+npm run dev:test         # http://localhost:8788
+```
+
+Open the link, add a PT, then open the PT's link in a private window. The PT invites a client in the same way. `docs/pt-test.md` has the script for a watched sitting. Run the setup again for a new owner link.
+
+`ACCOUNTS` must be exactly `"on"`. Anything else is the public preview, which refuses to save anywhere except on this computer. App feedback is always saved. It is also emailed if there is a send-email binding called `EMAIL` and a `FEEDBACK_TO` address. Set that address as a secret, not in this file.
+
 ## Change details and prices
 
 Business details, the example PT and platform tiers are in `src/config.ts`. Run the seed again after changing the example PT. Seeding resets only the example PT's rows.
@@ -31,7 +44,15 @@ scripts/remote.sh npm run db:seed:remote
 scripts/remote.sh npx wrangler deploy
 ```
 
-The deployed site is read-only and set to noindex. `ALLOW_WRITES` and `INDEXING` in `wrangler.jsonc` control this; the static files' noindex line is in `public/_headers`.
+The test copy at `test.bridgeway.fit` has its own Worker and EU database, set in `wrangler.test.jsonc`. Name that file every time, or the command acts on the live site. Invented clients only.
+
+```sh
+scripts/remote.sh npx wrangler d1 migrations apply DB --remote -c wrangler.test.jsonc
+scripts/remote.sh npx wrangler deploy -c wrangler.test.jsonc
+scripts/remote.sh node scripts/owner-link.ts --test   # prints a new private owner link
+```
+
+The live site is read-only and set to noindex. `ALLOW_WRITES` and `INDEXING` in `wrangler.jsonc` control this; the static files' noindex line is in `public/_headers`.
 
 ## Branches
 

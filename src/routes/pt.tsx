@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import { currentTime, pageInfo, type AppEnv, type Ctx } from "../context.ts";
+import { currentTime, hasAccounts, pageInfo, type AppEnv, type Ctx } from "../context.ts";
+import { addClientAccount, createInvite, endAllSessions, linkClient, listClientAccess } from "../db/accounts.ts";
 import { createPlan, getEntitlement, listPlans, listPts, setPlanArchived, updatePlan } from "../db/plans.ts";
 import { addExercise, addNote, archiveRehabPlan, changeExercise, createRehabPlan, editNote, getRehabDetail, listActivity, listClients, markLookedAt, removeNote, updateRehabPlan, type RehabDetail, type Reply } from "../db/rehab.ts";
 import { canEditPlan, canStartPlan, caseloadStatus, isActive } from "../domain/caseload.ts";
@@ -13,13 +14,21 @@ import { PlanBuilderPage, PlanFormPage } from "../views/plans.tsx";
 import { clientRows, isWaiting } from "../views/clients.tsx";
 import { ExercisePage, NotePage, RehabFormPage, RehabListPage, RehabPage, TodayPage } from "../views/workspace.tsx";
 import { ClientPage } from "../views/client.tsx";
+import { InvitePage } from "../views/access.tsx";
 import { MessagePage } from "../views/site.tsx";
+import { inviteLink, signedIn } from "./account.tsx";
 
 export const ptRoutes = new Hono<AppEnv>();
 export const readForm = async (c: Ctx) => (await c.req.parseBody({ all: true })) as Form;
 
-/** PLACEHOLDER for sign-in: the workspace always opens as the example PT. */
+/** The signed-in PT. On the public preview, where nobody signs in, it is always the example PT. */
 async function currentPt(c: Ctx): Promise<Pt> {
+  if (hasAccounts(c)) {
+    const { role, ptId } = signedIn(c);
+    const own = role === "pt" && (await listPts(c.env.DB)).find((p) => p.id === ptId);
+    if (!own) throw new Error("Signed in without a PT");
+    return own;
+  }
   const pt = (await listPts(c.env.DB)).find((p) => p.isExample);
   if (!pt) throw new Error("No example PT. Run the seed script.");
   return pt;
@@ -96,6 +105,11 @@ ptRoutes.on(["GET", "POST"], "/rehab/new", async (c) => {
   if (c.req.method === "POST") {
     const values = await readForm(c);
     const result = validateRehabPlan(values, now);
+    // Real clients stay out until the consent and privacy wording has been checked.
+    if (hasAccounts(c) && values.invented !== "yes") {
+      const invented = "Confirm that this client is invented. Real clients can't be added during the test.";
+      return c.html(<RehabFormPage page={pageInfo(c)} plan={null} isStartLocked={false} state={{ values, errors: { ...(result.ok ? {} : result.errors), invented } }} />, 422);
+    }
     if (!result.ok) return c.html(<RehabFormPage page={pageInfo(c)} plan={null} isStartLocked={false} state={{ values, errors: result.errors }} />, 422);
     return c.redirect(`/pt/rehab/${await createRehabPlan(c.env.DB, pt.id, result.value, now)}?saved=created#saved`, 303);
   }
@@ -109,10 +123,10 @@ const readOnly = (c: Ctx) => c.html(
 
 async function openPlan(c: Ctx, id: string, now: Date) {
   const pt = await currentPt(c);
-  const [detail, load] = await Promise.all([getRehabDetail(c.env.DB, id), caseload(c, pt, now)]);
+  const [detail, load] = await Promise.all([getRehabDetail(c.env.DB, id, { ptId: pt.id }), caseload(c, pt, now)]);
   const activity = load.activity.find((a) => a.id === id);
   if (!detail || !activity) return null;
-  return { detail, status: load.status, edit: canEditPlan(activity, load.status, now) };
+  return { detail, status: load.status, edit: canEditPlan(activity, load.status, now), clients: hasAccounts(c) ? await listClientAccess(c.env.DB, pt.id, now) : null };
 }
 const blank: FormState = { values: {}, errors: {} };
 const listOf = (value: string | string[] | undefined) => (Array.isArray(value) ? value : value ? [value] : []);
@@ -146,6 +160,29 @@ ptRoutes.get("/rehab/:id/preview", async (c) => {
   const now = await currentTime(c);
   const open = await openPlan(c, c.req.param("id"), now);
   return open ? c.html(<ClientPage page={pageInfo(c)} detail={open.detail} now={now} mode="pt" sent={false} />) : c.notFound();
+});
+/** Inviting a client, giving a returning client this plan, and signing a client out everywhere. */
+ptRoutes.post("/rehab/:id/access/:action{invite|link|sign-out}", async (c) => {
+  const now = await currentTime(c);
+  const open = await openPlan(c, c.req.param("id"), now);
+  if (!open?.clients) return c.notFound();
+  if (open.edit === "archived") return readOnly(c);
+  const { plan } = open.detail;
+  const back = `/pt/rehab/${plan.id}#access`;
+  const action = c.req.param("action");
+  if (action === "link") {
+    const { client } = await readForm(c);
+    await linkClient(c.env.DB, plan.ptId, plan.id, typeof client === "string" ? client : "");
+    return c.redirect(back, 303);
+  }
+  if (action === "sign-out") {
+    if (plan.clientAccountId) await endAllSessions(c.env.DB, plan.clientAccountId);
+    return c.redirect(back, 303);
+  }
+  const accountId = plan.clientAccountId ?? await addClientAccount(c.env.DB, plan.ptId, plan.id, plan.clientLabel, now);
+  if (!accountId) return c.notFound();
+  const name = open.clients.find((a) => a.account.id === accountId)?.account.name ?? plan.clientLabel;
+  return c.html(<InvitePage page={pageInfo(c)} name={name} link={inviteLink(c, await createInvite(c.env.DB, accountId, now))} back={back} />);
 });
 // Allowed over the cap too: it adds no activity, and a PT must always be able to deal with what a client sent.
 ptRoutes.post("/rehab/:id/looked", async (c) => {

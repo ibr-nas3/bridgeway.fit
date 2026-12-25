@@ -44,7 +44,7 @@ const lastOf = (checkIns: readonly CheckIn[]) => checkIns.map((c) => c.loggedAt)
 export const nextDue = (plan: RehabPlan, checkIns: readonly CheckIn[]) => dueAfter(plan, lastOf(checkIns.filter((c) => c.method === "questionnaire")));
 
 export interface ClientStatus {
-  kind: "review" | "note" | "late" | "setup" | "ok" | "archived"; label: string;
+  kind: "withdrawn" | "review" | "note" | "late" | "setup" | "ok" | "archived"; label: string;
   /** The check-in to look at first. */ item: CheckIn | null; openCount: number;
   /** Nothing of any kind for longer than the plan's interval. */ isQuiet: boolean; lastHeardAt: string | null; /** When something was next expected from them. */ dueAt: string;
 }
@@ -57,6 +57,8 @@ export function clientStatus(plan: RehabPlan, checkIns: readonly CheckIn[], now:
   const isQuiet = !plan.archivedAt && ukDay(new Date(dueAt)) < ukDay(now);
   const rest = { item, openCount: open.length, isQuiet, lastHeardAt, dueAt };
   if (plan.archivedAt) return { kind: "archived", label: "Archived", ...rest };
+  // Their check-ins are hidden, so it cannot say whether anything was waiting. Archiving the plan clears it.
+  if (plan.withdrawnAt) return { kind: "withdrawn", label: "Consent withdrawn", ...rest };
   if (item) {
     const reason = reviewReasons(item)[0];
     return { kind: reason ? "review" : "note", label: reason ?? "Left a note", ...rest };
@@ -67,7 +69,7 @@ export function clientStatus(plan: RehabPlan, checkIns: readonly CheckIn[], now:
   return { kind: "ok", label: plan.startDate > ukDay(now) ? "Not started" : "Up to date", ...rest };
 }
 
-const ORDER = { review: 0, note: 1, late: 2, setup: 3, ok: 4, archived: 5 } as const;
+const ORDER = { review: 0, withdrawn: 1, note: 2, late: 3, setup: 4, ok: 5, archived: 6 } as const;
 /** Most urgent first, then the longest wait. Clients with the same standing keep their name order. */
 export function byUrgency(a: { status: ClientStatus }, b: { status: ClientStatus }): number {
   const flare = (s: ClientStatus) => (s.item?.method === "flare_up" ? 0 : 1);

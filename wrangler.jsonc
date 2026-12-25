@@ -20,6 +20,8 @@
     // Also remove the X-Robots-Tag line in public/_headers.
     "INDEXING": "off",
     // Keep "false" on any public address until PT and client accounts exist (docs/adr/0001).
-    "ALLOW_WRITES": "false"
+    "ALLOW_WRITES": "false",
+    // "on" makes everyone sign in with an invite (docs/adr/0004). Only a separate test copy should set it.
+    "ACCOUNTS": "off"
   }
 }

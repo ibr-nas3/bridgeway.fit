@@ -160,7 +160,7 @@ export function ForPtsPage({ page, estimate, rows, now }: { page: PageInfo; esti
 
       {rows.length > 0 && (
         <section class="for-pts plain" aria-labelledby="get"><TodayPanel rows={rows} now={now} />
-          <div class="copy"><h2 id="get">What you get on every tier</h2><Points of={FOR_PTS} /><a class="button" href="/pt">Try the example workspace</a></div>
+          <div class="copy"><h2 id="get">What you get on every tier</h2><Points of={FOR_PTS} />{!page.hasAccounts && <a class="button" href="/pt">Try the example workspace</a>}</div>
         </section>
       )}
 
@@ -189,7 +189,7 @@ export function ForPtsPage({ page, estimate, rows, now }: { page: PageInfo; esti
         <h3>If you go over your cap</h3>
         <p>Nothing changes for {graceDays} days. After that you can keep working on plans that are already active, and clients can still check in. Starting or resuming other plans waits until you archive one, add a block or change tier.</p>
       </section>
-      <div class="after"><p>Platform sign-up is not open yet.{!business.email.isPlaceholder && <> <a href="/contact">Contact us</a> with questions.</>}</p><a class="button" href="/pt">Try the example workspace</a></div>
+      <div class="after"><p>Platform sign-up is not open yet.{!business.email.isPlaceholder && <> <a href="/contact">Contact us</a> with questions.</>}</p>{!page.hasAccounts && <a class="button" href="/pt">Try the example workspace</a>}</div>
     </Layout>
   );
 }
@@ -243,7 +243,7 @@ export const ContactPage = ({ page }: { page: PageInfo }) => (
       <div class="card"><ul class="ways" role="list">{([["/pt", "Try the example workspace", "See it as a PT, with example clients."], ["/client/example-a", "Try an example plan", "See it as a client, and send an example check-in."], ["/faq", "Questions and answers", "Prices, flare-ups and how check-ins work."]] as const)
         .map(([href, name, about]) => <li><a href={href}><b>{name}</b><small>{about}</small></a></li>)}</ul></div>
     </> : <>
-      <p class="intro">Questions about a client plan or using Bridgeway as a PT? You may find a quick answer in the <a href="/faq">FAQ</a>.</p>
+      <p class="intro">{page.hasAccounts ? "Questions about the test, or want something deleted? Send an email." : <>Questions about a client plan or using Bridgeway as a PT? You may find a quick answer in the <a href="/faq">FAQ</a>.</>}</p>
       <div class={business.hoursArePlaceholders ? undefined : "two"}>
         <div class="card">
           <h2>Email</h2><EmailAddress />
@@ -284,9 +284,33 @@ const LEGAL: Record<string, { title: string; description: string; sections: [str
     ],
   },
 };
+/** What is true of the test copy, where people sign in and check-ins are kept. DRAFT, for invented clients only. */
+const TEST_LEGAL: typeof LEGAL = {
+  "/terms": {
+    title: "Terms", description: "Draft terms for the Bridgeway test.",
+    sections: [
+      ["Who we are", <Placeholder>{business.legalEntity}. {business.address}.</Placeholder>],
+      ["What this is", "A private test of Bridgeway, by invitation. It may change, lose data or stop at any time. Nothing can be bought here."],
+      ["Invented clients only", "Don't add a real person, even under another name."],
+      ["Health information", "Bridgeway doesn't give medical advice. What a client reads about their plan comes from their PT."],
+      ["Full terms", <Placeholder>To be written and checked by a solicitor before anyone real uses Bridgeway.</Placeholder>],
+    ],
+  },
+  "/privacy": {
+    title: "Privacy", description: "Draft privacy information for the Bridgeway test.",
+    sections: [
+      ["Who is responsible for your data", <Placeholder>{business.legalEntity} and data protection contact.</Placeholder>],
+      ["What is kept", "The name on your account, when you last used Bridgeway, and what you tell us about the app. For PTs, also the rehab plans, notes and client plans you write. For clients, also your check-ins and when you agreed to share them."],
+      ["Who can see it", "A PT sees their own clients. A client sees their own plans. The person who runs Bridgeway sees PT accounts and app feedback. The app doesn't show them check-ins, but they could reach the database to fix a problem. Cloudflare stores it all for us."],
+      ["Cookies", "One cookie keeps you signed in for 30 days after you last use Bridgeway. A second, bridgeway_plan, remembers a client plan if you choose one. There are no analytics or tracking cookies."],
+      ["Changing your mind", "Clients can withdraw consent on their Account page at any time. Their PT can then no longer open their check-ins. To have anything deleted, use the contact page."],
+      ["Full notice", <Placeholder>Lawful bases, retention periods, processors and your rights to be written and checked before anyone real uses Bridgeway.</Placeholder>],
+    ],
+  },
+};
 export const LEGAL_PATHS = Object.keys(LEGAL);
 export function LegalPage({ page, path }: { page: PageInfo; path: string }) {
-  const doc = LEGAL[path]!;
+  const doc = (page.hasAccounts && TEST_LEGAL[path]) || LEGAL[path]!;
   return (
     <Layout page={page} title={doc.title} description={doc.description} narrow>
       <h1>{doc.title}</h1>
@@ -299,7 +323,9 @@ export function LegalPage({ page, path }: { page: PageInfo; path: string }) {
 export const MessagePage = ({ page, title, children }: { page: PageInfo; title: string; children?: Child }) => (
   <Layout page={page} title={title} description={title} isPrivate={false} narrow><h1>{title}</h1>{children}</Layout>
 );
-export const NotFoundPage = ({ page }: { page: PageInfo }) => (
+export const NotFoundPage = ({ page }: { page: PageInfo }) => page.hasAccounts ? (
+  <MessagePage page={page} title="Page not found"><p class="intro">The address may be mistyped, or it may belong to someone else.</p><p><a class="button" href="/">Go to your start page</a></p></MessagePage>
+) : (
   <MessagePage page={page} title="Page not found">
     <p class="intro">The address may be mistyped, or a PT may have archived the plan.</p>
     <div class="card"><ul class="ways" role="list">{([["/", "Home", "Start again from the beginning."], ["/plans", "Client plans", "Compare plans and prices."], ["/for-pts", "Pricing for PTs", "What Bridgeway costs."], ["/pt", "The example workspace", "See how it works for a PT."]] as const)

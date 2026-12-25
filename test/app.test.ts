@@ -504,3 +504,9 @@ it.each(["https://www.bridgeway.fit", "http://www.bridgeway.fit", "http://bridge
   expect(r.status).toBe(301);
   expect(r.headers.get("Location")).toBe("https://bridgeway.fit/plans?x=1");
 });
+
+it("sends plain http on the test copy to https at the same address", async () => {
+  const r = await app.request("http://test.bridgeway.fit/join/abc", {}, env);
+  expect(r.status).toBe(301);
+  expect(r.headers.get("Location")).toBe("https://test.bridgeway.fit/join/abc");
+});

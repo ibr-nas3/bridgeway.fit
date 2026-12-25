@@ -149,8 +149,8 @@ export function YourPlanPage({ page, chosen, problem }: { page: PageInfo; chosen
           </section>
           <section class="card plain opening" aria-labelledby="opening">
             <h2 id="opening">Sign-up is not open yet</h2>
-            <p>You can't buy a plan here yet. You can see what being on one is like.</p>
-            <a class="button" href="/client/example-a">Try an example plan</a>
+            {page.hasAccounts ? <p>Nothing can be bought during the test.</p> : <><p>You can't buy a plan here yet. You can see what being on one is like.</p>
+            <a class="button" href="/client/example-a">Try an example plan</a></>}
             {!business.email.isPlaceholder && <><p>Questions about this one can go to:</p><EmailAddress /></>}
           </section>
         </>

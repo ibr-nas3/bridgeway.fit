@@ -384,3 +384,14 @@ main.wrap > .for-pts.plain { margin-block: 3.5rem; }
   .scale .options, .scale .options:has(> :nth-child(11)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .scale .options label:nth-child(n+5) { border-top: 1px solid var(--line) !important; }
 }
+
+/* The test copy, where people sign in. */
+.test-copy { max-width: none; margin: 0; padding: .45rem 1rem; text-align: center; text-wrap: balance; font-size: .9375rem; font-weight: 600; background: var(--notice); color: #5c4303; }
+.tell { max-width: none; margin-top: 3.5rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.consent { display: grid; gap: 1.1rem; margin-block: 1.5rem; }
+.consent dt { font-weight: 700; }
+.consent dd { margin: .1rem 0 0; color: var(--quiet); }
+.withdrawn.pill, .withdrawn.avatar { background: #e8edeb; color: #3f4f53; }
+.card > form + form, .card > p + form, .card > p + .button, .entry > p + .actions, .check + .actions { margin-top: 1rem; }
+main > .card + p:not(.tell) { margin-top: 1.25rem; }
+input[readonly] { background: var(--accent-wash); }

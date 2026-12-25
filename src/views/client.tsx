@@ -75,9 +75,10 @@ function ExerciseCard({ x, place, notes, top, now }: { x: Exercise; /** Such as 
   );
 }
 
-export function ClientPage({ page, detail, now, mode, sent }: { page: PageInfo; detail: RehabDetail; now: Date; /** A PT looking at the page cannot send from it. */ mode: "client" | "pt"; sent: boolean }) {
+export function ClientPage({ page, detail, now, mode, sent }: { page: PageInfo; detail: RehabDetail; now: Date; /** A PT looking at the page cannot send from it. */ mode: "client" | "pt" | /** The client, before they agree to share check-ins or after they change their mind. */ "read"; sent: boolean }) {
   const { plan, annotations, checkIns } = detail;
   const isPt = mode === "pt";
+  const canSend = mode === "client";
   const isClosed = plan.archivedAt !== null;
   const notStarted = plan.startDate > ukDay(now);
   const at = now.getTime();
@@ -129,8 +130,8 @@ export function ClientPage({ page, detail, now, mode, sent }: { page: PageInfo; 
             <p><b>{plan.sessionsPerWeek} {plan.sessionsPerWeek === 1 ? "session" : "sessions"}.</b> {painLimit(plan.painCap)}</p>
             <div class="actions">
               {toDo.length > 0 && <a class="button" href="#ex">See my {toDo.length === 1 ? "exercise" : `${toDo.length} exercises`}</a>}
-              {!isPt && !notStarted && !receipt && <a class="button secondary" href="#checkin">Say how it went</a>}
-              {!isPt && <a class="button secondary" href={checkIn("flare_up")}>Something feels worse</a>}
+              {canSend && !notStarted && !receipt && <a class="button secondary" href="#checkin">Say how it went</a>}
+              {canSend && <a class="button secondary" href={checkIn("flare_up")}>Something feels worse</a>}
             </div>
           </div>
         </section>
@@ -140,7 +141,14 @@ export function ClientPage({ page, detail, now, mode, sent }: { page: PageInfo; 
         {exercises.length ? <ul class="exercises" role="list">{exercises.map((x) => <ExerciseCard x={x} place={x.status === "active" && toDo.length > 1 ? `${toDo.indexOf(x) + 1} of ${toDo.length}` : null} notes={annotations} top={top} now={now} />)}</ul> : <p>Your PT hasn't added any exercises yet.</p>}
       </section>
       <div class="split client-top">
-        {!isClosed && (
+        {!isClosed && mode === "read" && (
+          <section class="card check-in" aria-labelledby="checkin"><h2 id="checkin">Check-ins are off</h2>
+            <Urgent />
+            <p>To tell your PT how it's going here, you first need to agree to share your check-ins with them. You can read your plan either way.</p>
+            <a class="button" href="/consent">Read and decide</a>
+          </section>
+        )}
+        {!isClosed && mode !== "read" && (
           <section class="card check-in" aria-labelledby="checkin">
             <h2 id="checkin">{notStarted ? "Tell your PT something" : isFirst ? "Your first check-in" : "How did today feel?"}</h2>
             <Urgent />

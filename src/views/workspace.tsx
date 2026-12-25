@@ -11,6 +11,8 @@ import { ClientList, isWaiting, lateText, stage, Status, summaryLine, type Clien
 import { Choices, ErrorSummary, Field, Select, Submit, titled, WriteForm, type FormState } from "./forms.tsx";
 import { ExampleTag, Layout, Saved, type PageInfo } from "./layout.tsx";
 import { ProgressView } from "./progress.tsx";
+import type { Access } from "../db/accounts.ts";
+import { ClientAccess } from "./access.tsx";
 import { Answers, Dose, METHOD_NAME, noteSubject, NoteText, PlanFacts } from "./rehab.tsx";
 
 const WEEKS_SHOWN = 8;
@@ -52,6 +54,7 @@ export function TodayPage({ page, pt, entitlement, status, rows, now }: { page: 
           {settled.length > 5
             ? <details><summary>{settled.length} up to date</summary><ClientList rows={settled} now={now} /></details>
             : settled.length > 0 && <>{waiting.length > 0 && <h3 class="list-break">Up to date</h3>}<ClientList rows={settled} now={now} /></>}
+          {page.hasAccounts && <p class="quiet">Bridgeway doesn't send alerts yet. Open this page to see who needs you.</p>}
         </section>
         {!isNearCap && <p class="quiet caseload">{status.activeCount} of {status.cap} active rehab plans on your {tier.name} tier. <a href="/for-pts">Compare tiers</a></p>}
         {isNearCap && <section class="card plain" aria-labelledby="active-h">
@@ -242,9 +245,9 @@ function Done({ saved, detail, open, next, now }: { saved: string | undefined; d
   );
 }
 
-export function RehabPage({ page, detail, now, edit, status, note, exercise, saved, showAll, next = null }: {
+export function RehabPage({ page, detail, now, edit, status, note, exercise, saved, showAll, next = null, clients = null }: {
   page: PageInfo; detail: RehabDetail; now: Date; edit: "ok" | "archived" | "over_cap"; status: CaseloadStatus;
-  note: FormState; exercise: FormState; saved: string | undefined; showAll: boolean; /** The next client waiting, if this one no longer is. */ next?: ClientRow | null;
+  note: FormState; exercise: FormState; saved: string | undefined; showAll: boolean; /** The next client waiting, if this one no longer is. */ next?: ClientRow | null; /** This PT's client accounts, when accounts are on. */ clients?: Access[] | null;
 }) {
   const { plan, checkIns } = detail;
   const base = `/pt/rehab/${plan.id}`;
@@ -257,7 +260,7 @@ export function RehabPage({ page, detail, now, edit, status, note, exercise, sav
   const weeks = allWeeks(detail, now);
   const shownWeeks = showAll ? weeks : weeks.slice(0, WEEKS_SHOWN);
   const shown = checkIns.filter((c) => !c.lookedAt && !needsLook(c) && shownWeeks.includes(weekOf(plan.startDate, new Date(c.loggedAt))));
-  const isNew = canEdit && (onPlan.length === 0 || detail.annotations.length === 0) && checkIns.length === 0;
+  const isNew = canEdit && !plan.withdrawnAt && (onPlan.length === 0 || detail.annotations.length === 0) && checkIns.length === 0;
   const isAdding = saved === "exercise-added";
   // A reply that could not be saved opens again under the check-in it was for.
   const hasNoteErrors = Object.keys(note.errors).length > 0;
@@ -307,6 +310,7 @@ export function RehabPage({ page, detail, now, edit, status, note, exercise, sav
       </div>
       {edit === "archived" && <p class="notice">Archived on {formatDate(plan.archivedAt!)}. This plan is read-only and does not count towards your cap.</p>}
       {edit === "over_cap" && <CaseloadNotice status={status} />}
+      {plan.withdrawnAt && edit !== "archived" && <p class="notice"><b>Consent withdrawn on {shortDate(plan.withdrawnAt, now)}.</b> You can't see their check-ins, including any that were waiting for you. Contact them directly. When you've finished, archive the plan.</p>}
       <div class="split plan-page">
         <div class="stack-gap">
           {isNew && (
@@ -314,7 +318,7 @@ export function RehabPage({ page, detail, now, edit, status, note, exercise, sav
               <ol>
                 <li><a href="#add-exercise">Add the exercises</a>{onPlan.length > 0 && ` (${onPlan.length} so far)`}</li>
                 <li><a href="#annotate">Write a first note</a> to say what this week is for{detail.annotations.length > 0 && " (done)"}</li>
-                <li>Check it with <a href={`${base}/preview`}>your client's view</a>. Clients will be able to open their own plan once accounts are added.</li>
+                <li>Check it with <a href={`${base}/preview`}>your client's view</a>{clients ? <>, then <a href="#access">invite them</a></> : ". Clients will be able to open their own plan once accounts are added"}.</li>
               </ol>
             </section>
           )}
@@ -326,12 +330,13 @@ export function RehabPage({ page, detail, now, edit, status, note, exercise, sav
             </section>
           )}
           {isLate && edit !== "archived" && <p class="notice late">{lateText(today, now)}</p>}
-          {isNew ? <>{exercises}{writeNote}</> : <>{progress}{writeNote}</>}
+          {isNew ? <>{exercises}{writeNote}</> : <>{!plan.withdrawnAt && progress}{writeNote}</>}
           {/* Beside the exercises when there is room, so neither column is left half empty. */}
           {open.length === 0 && !isNew && facts}
         </div>
         <div class="stack-gap plan-side">
           {!isNew && exercises}
+          {clients && edit !== "archived" && <ClientAccess plan={plan} clients={clients} now={now} />}
           {(open.length > 0 || isNew) && facts}
         </div>
       </div>
@@ -377,6 +382,10 @@ export function RehabFormPage({ page, state, plan, isStartLocked, was }: { page:
         {plan && <Field state={state} name="why" label="If you've changed the pain cap, tell your client why" maxlength={500} required={false} multiline />}
         <Field state={state} name="aboveCap" label="What should they do if pain goes above it?" hint="Your words, shown beside their exercises. Bridgeway never adds advice of its own." maxlength={300} required={false} multiline />
         <Choices state={state} name="methods" legend="Other ways to check in" hint="A regular check-in and the flare-up flag are always on." type="checkbox" options={[["pulse", "Quick check-in"], ["symptoms", "Symptoms after a session"]]} />
+        {!plan && page.hasAccounts && <div class="field">
+          {state.errors.invented && <p class="error" id="invented-error">{state.errors.invented}</p>}
+          <label class="check"><input id="invented" type="checkbox" name="invented" value="yes" checked={state.values.invented === "yes"} aria-describedby={state.errors.invented ? "invented-error" : undefined} aria-invalid={state.errors.invented ? "true" : undefined} /> <span>This client is invented. Changing a real person's name doesn't count.</span></label>
+        </div>}
         <Submit>{plan ? "Save changes" : "Create rehab plan"}</Submit>
       </WriteForm>
     </Layout>

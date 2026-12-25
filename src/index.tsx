@@ -5,13 +5,14 @@ import { secureHeaders } from "hono/secure-headers";
 import { trimTrailingSlash } from "hono/trailing-slash";
 import { business } from "./config.ts";
 import { LEGAL_PATHS, AboutPage, ContactPage, FaqPage, ForClientsPage, ForPtsPage, HomePage, LegalPage, MessagePage, NotFoundPage } from "./views/site.tsx";
-import { currentTime, pageInfo, type AppEnv, type Ctx } from "./context.ts";
+import { currentTime, hasAccounts, pageInfo, type AppEnv, type Ctx } from "./context.ts";
 import { PlanPage, PlansPage, YourPlanPage } from "./views/plans.tsx";
 import { findActivePlan, listPlans, listPts } from "./db/plans.ts";
 import { getRehabDetail, listClients } from "./db/rehab.ts";
 import { clientRows } from "./views/clients.tsx";
 import { quotePlan } from "./domain/pricing.ts";
 import { decodeSelection, encodeSelection, SELECTION_COOKIE } from "./domain/selection.ts";
+import { accountRoutes, requireAccount, startOf } from "./routes/account.tsx";
 import { ptRoutes } from "./routes/pt.tsx";
 import { clientRoutes } from "./routes/client.tsx";
 
@@ -19,7 +20,7 @@ const app = new Hono<AppEnv>();
 
 app.use(secureHeaders({
   contentSecurityPolicy: {
-    defaultSrc: ["'none'"], styleSrc: ["'self'"], fontSrc: ["'self'"], imgSrc: ["'self'"], scriptSrc: ["'none'"],
+    defaultSrc: ["'none'"], styleSrc: ["'self'"], fontSrc: ["'self'"], imgSrc: ["'self'"], scriptSrc: ["'none'"], manifestSrc: ["'self'"],
     formAction: ["'self'"], baseUri: ["'none'"], frameAncestors: ["'none'"],
   },
   referrerPolicy: "strict-origin-when-cross-origin",
@@ -28,15 +29,16 @@ app.use(secureHeaders({
 }));
 app.use(async (c, next) => {
   await next();
-  if (c.env.INDEXING !== "on" || /^\/(pt|client|your-plan)(\/|$)/.test(c.req.path)) c.header("X-Robots-Tag", "noindex");
+  if (c.env.INDEXING !== "on" || /^\/(pt|client|your-plan|owner|account|join|sign-in|consent|feedback)(\/|$)/.test(c.req.path)) c.header("X-Robots-Tag", "noindex");
   if (c.res.headers.get("Content-Type")?.startsWith("text/html")) c.header("Cache-Control", "no-store");
 });
-// One public address: www and plain http always go to https on the main domain.
+// One public address: www goes to the main domain. Plain http always goes to https, on the test copy too.
 app.use(async (c, next) => {
   const url = new URL(c.req.url);
   const isWww = url.hostname === `www.${business.domain}`;
-  if (!isWww && !(url.hostname === business.domain && url.protocol === "http:")) return next();
-  url.hostname = business.domain;
+  const isOurs = url.hostname === business.domain || url.hostname.endsWith(`.${business.domain}`);
+  if (!isWww && !(isOurs && url.protocol === "http:")) return next();
+  if (isWww) url.hostname = business.domain;
   url.protocol = "https:";
   return c.redirect(url.toString(), 301);
 });
@@ -45,11 +47,15 @@ app.use(csrf());
 // Choosing a plan only sets a cookie, and an example check-in is answered without being stored.
 // Every other POST writes to D1. See docs/adr/0001.
 app.use(async (c, next) => {
-  if (c.req.method === "POST" && !c.req.path.startsWith("/your-plan") && !/^\/client\/[^/]+\/check-in\/[^/]+$/.test(c.req.path) && c.env.ALLOW_WRITES !== "true") {
+  if (c.req.method === "POST" && !c.req.path.startsWith("/your-plan") && !/^\/client\/[^/]+\/check-in\/[^/]+$/.test(c.req.path) && !pageInfo(c).canWrite) {
     return c.html(<MessagePage page={pageInfo(c)} title="This preview is read-only"><p>Nothing was saved. Changes are switched off until accounts are added.</p></MessagePage>, 403);
   }
   return next();
 });
+
+app.use(requireAccount);
+/** With accounts on, a person sees only the client plans of the PT they work with. */
+const canSeePt = (c: Ctx, ptId: string) => !hasAccounts(c) || c.get("account")?.ptId === ptId;
 
 /** The example clients, for the pictures of the workspace on public pages. Never anyone real. */
 async function exampleRows(c: Ctx, now: Date) {
@@ -57,23 +63,25 @@ async function exampleRows(c: Ctx, now: Date) {
   return pt ? clientRows((await listClients(c.env.DB, pt.id, now)).filter((r) => r.plan.isExample && !r.plan.archivedAt), now) : [];
 }
 app.get("/", async (c) => {
+  const account = c.get("account");
+  if (account) return c.redirect(startOf(account), 303);
   const now = await currentTime(c);
   const rows = await exampleRows(c, now);
   // Prefer a client with a settled story to tell over one that needs a look.
   const first = rows.find((r) => r.status.kind === "ok" && r.scores.length > 1) ?? rows[0];
-  const example = first ? await getRehabDetail(c.env.DB, first.plan.id) : null;
+  const example = first ? await getRehabDetail(c.env.DB, first.plan.id, "preview") : null;
   return c.html(<HomePage page={pageInfo(c)} rows={rows} example={example} now={now} />);
 });
 
 app.get("/plans", async (c) => {
-  const pts = await listPts(c.env.DB);
+  const pts = (await listPts(c.env.DB)).filter((pt) => canSeePt(c, pt.id));
   const groups = await Promise.all(pts.map(async (pt) => ({ pt, plans: (await listPlans(c.env.DB, pt.id)).filter((p) => !p.archivedAt) })));
   return c.html(<PlansPage page={pageInfo(c)} groups={groups.filter((g) => g.plans.length)} />);
 });
 
 app.get("/plans/:pt/:plan", async (c) => {
   const found = await findActivePlan(c.env.DB, c.req.param("pt"), c.req.param("plan"));
-  if (!found) return c.notFound();
+  if (!found || !canSeePt(c, found.plan.ptId)) return c.notFound();
   const asked = c.req.query("quantity");
   const wanted = asked === undefined ? found.plan.minQuantity : /^\d{1,3}$/.test(asked) ? Number(asked) : NaN;
   const result = quotePlan(found.plan, wanted, found.siblings);
@@ -88,8 +96,8 @@ app.get("/your-plan", async (c) => {
   if (cookie === undefined) return c.html(<YourPlanPage page={page} chosen={null} problem={null} />);
   const selection = decodeSelection(cookie);
   const found = selection && (await findActivePlan(c.env.DB, selection.ptSlug, selection.planSlug));
-  const result = found && quotePlan(found.plan, selection.quantity, found.siblings);
-  if (!result?.ok) {
+  const result = found && canSeePt(c, found.plan.ptId) && quotePlan(found.plan, selection.quantity, found.siblings);
+  if (!result || !result.ok) {
     deleteCookie(c, SELECTION_COOKIE, { path: "/" });
     return c.html(<YourPlanPage page={page} chosen={null} problem="The plan you chose is no longer available as saved. Please choose again." />);
   }
@@ -101,7 +109,7 @@ app.post("/your-plan", async (c) => {
   const [ptSlug = "", planSlug = ""] = String(form.plan ?? "").split("/");
   const selection = decodeSelection(`${ptSlug}.${planSlug}.${String(form.quantity ?? "")}`);
   const found = await findActivePlan(c.env.DB, ptSlug, planSlug);
-  if (!found) return c.notFound();
+  if (!found || !canSeePt(c, found.plan.ptId)) return c.notFound();
   if (!selection || !quotePlan(found.plan, selection.quantity).ok) {
     return c.redirect(`/plans/${ptSlug}/${planSlug}?quantity=${encodeURIComponent(String(form.quantity ?? ""))}`, 303);
   }
@@ -144,6 +152,7 @@ app.get("/sitemap.xml", async (c) => {
   return c.body(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${paths.map((p) => `<url><loc>${origin}${p}</loc></url>`).join("\n")}\n</urlset>\n`, 200, { "Content-Type": "application/xml; charset=utf-8" });
 });
 
+app.route("/", accountRoutes);
 app.route("/pt", ptRoutes);
 app.route("/client", clientRoutes);
 

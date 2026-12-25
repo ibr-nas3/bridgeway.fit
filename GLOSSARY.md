@@ -33,7 +33,7 @@ _Avoid_: Basket, order, booking
 ## Rehab work
 
 **Rehab plan**:
-The exercises, goal and limits a PT sets for one client.
+The exercises, goal and limits a PT sets for one client. A client can have several over time, all with the same PT.
 _Avoid_: Programme, treatment plan
 
 **Weekly annotation**:
@@ -57,6 +57,27 @@ _Avoid_: Alert, warning
 **Waiting check-in**:
 A marked check-in, or one with a note, that the PT has not yet replied to or marked as looked at.
 _Avoid_: Unread, open ticket
+
+## Access and the PT test
+
+**Account**:
+How a PT or a client signs in. It is either a PT account or a client account.
+_Avoid_: User, login, profile
+
+**Owner**:
+The person who runs Bridgeway. They create PT accounts and read app feedback, and cannot open a client's check-ins.
+_Avoid_: Admin, superuser
+
+**Invite**:
+A private link that signs one person in to one account, once. The owner invites PTs, and a PT invites their own clients.
+_Avoid_: Magic link, sign-up link
+
+**Consent**:
+A client's recorded agreement to Bridgeway and their PT using their check-ins, with the wording they saw and the date.
+
+**App feedback**:
+What a PT or client tells Bridgeway about the app itself. What a client tells their PT is a check-in.
+_Avoid_: Bare "feedback", review, ticket
 
 ## Platform billing
 

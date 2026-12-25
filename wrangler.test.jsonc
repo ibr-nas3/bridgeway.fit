@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The private test copy at test.bridgeway.fit (docs/pt-test.md). It has its own Worker and its own database,
+  // so nothing here can touch the live site. Always name this file: wrangler ... -c wrangler.test.jsonc
+  "name": "bridgeway-test",
+  "main": "src/index.tsx",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "test.bridgeway.fit", "custom_domain": true }],
+  "assets": { "directory": "./public" },
+  // Keep request logs off. Private links are page addresses, so logs would record them.
+  "observability": { "enabled": false },
+  "d1_databases": [
+    // Created with --jurisdiction eu, which can only be chosen when a database is made.
+    { "binding": "DB", "database_name": "bridgeway-test", "database_id": "5b4f2d5f-202d-4cbc-884c-656d53f3a847", "migrations_dir": "migrations" }
+  ],
+  // App feedback goes to the FEEDBACK_TO secret.
+  "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["hello@bridgeway.fit"] }],
+  "vars": { "INDEXING": "off", "ALLOW_WRITES": "true", "ACCOUNTS": "on" }
+}

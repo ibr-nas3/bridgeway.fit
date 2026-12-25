@@ -22,6 +22,8 @@ export interface RehabPlan {
   methods: CheckInMethod[]; isExample: boolean; createdAt: string; archivedAt: string | null;
   /** The PT's own words on what to do if pain goes above the cap. */
   aboveCap: string; aboveCapAt: string | null;
+  /** Null until the PT invites the client. */ clientAccountId: string | null;
+  /** Set while the client's consent is withdrawn, when the PT cannot see their check-ins. */ withdrawnAt: string | null;
 }
 export interface Exercise {
   id: string; name: string; sets: number; reps: string; tempo: string; /** The PT's own instructions. */ how: string;

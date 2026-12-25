@@ -1,11 +1,14 @@
 import type { Child } from "hono/jsx";
 import { raw } from "hono/html";
 import { business } from "../config.ts";
+import type { Account } from "../domain/accounts.ts";
 
-export interface PageInfo { origin: string; path: string; indexing: boolean; canWrite: boolean }
+export interface PageInfo { origin: string; path: string; indexing: boolean; canWrite: boolean; /** Off on the public preview. */ hasAccounts: boolean; account: Account | null }
 
 const FOOTER = [["/for-pts", "Pricing for PTs"], ["/plans", "Client plans"], ["/your-plan", "Your chosen plan"], ["/about", "About"], ["/faq", "FAQ"], ["/contact", "Contact"],
   ["/terms", "Terms"], ["/privacy", "Privacy"], ["/cancellation-and-refunds", "Cancellation and refunds"]] as const;
+
+const TEST_FOOTER = [["/privacy", "Privacy"], ["/terms", "Terms"], ["/contact", "Contact"]] as const;
 
 interface LayoutProps {
   page: PageInfo; title: string; description: string; children?: Child;
@@ -42,6 +45,7 @@ export function Layout({ page, title, description, children, isPrivate, structur
           <meta name="twitter:card" content="summary_large_image" />
           <meta name="theme-color" content="#d5e8ee" />
           <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+          {page.hasAccounts && <><link rel="manifest" href="/app.webmanifest" /><link rel="apple-touch-icon" href="/apple-touch-icon.png" /></>}
           <link rel="preload" href="/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin="" />
           <link rel="stylesheet" href="/theme.css" />
           <link rel="stylesheet" href="/styles.css" />
@@ -50,6 +54,7 @@ export function Layout({ page, title, description, children, isPrivate, structur
         </head>
         <body class={area}>
           <a class="skip" href="#main">Skip to main content</a>
+          {page.hasAccounts && <p class="test-copy">Test copy. Invented clients only: don't add anyone real.</p>}
           <header class="site-header wrap">
             <a class="brand" href="/">
               <svg viewBox="0 0 44 24" width="38" height="21" aria-hidden="true"><path d="M1 5h42M5 5v17M22 5v17M39 5v17M5 20C8 9 19 9 22 20M22 20c3-11 14-11 17 0" /></svg>
@@ -58,21 +63,23 @@ export function Layout({ page, title, description, children, isPrivate, structur
             {area === "pt" && <nav class="pt-nav" aria-label="PT workspace">
               <ul role="list">{PT_NAV.map(([href, label]) => <li><a href={href} aria-current={current(href, href === "/pt")}>{label}</a></li>)}</ul>
             </nav>}
-            {area !== "client" && area !== "pt" && <nav class="main-nav" aria-label="Main">
+            {area !== "client" && area !== "pt" && !page.hasAccounts && <nav class="main-nav" aria-label="Main">
               <ul role="list">{NAV.map(([href, label]) => <li><a href={href} aria-current={current(href)}>{label}</a></li>)}</ul>
             </nav>}
-            {area === "client" ? !page.canWrite && <a class="button small secondary" href="/for-clients">Leave the example</a>
+            {page.hasAccounts ? page.account && <a class="button small secondary" href="/account" aria-current={current("/account")}>Account</a>
+              : area === "client" ? !page.canWrite && <a class="button small secondary" href="/for-clients">Leave the example</a>
               : area === "pt" ? <a class="button small secondary" href="/">Leave workspace</a> : <a class="button small" href="/pt">Try the workspace</a>}
           </header>
           <main id="main" class={area === "home" ? undefined : narrow ? "wrap narrow" : "wrap"} tabindex={-1}>
             {isPrivate && (!page.canWrite || page.path.endsWith("/preview")) && <p class="preview">{preview}</p>}
             {children}
+            {page.account && page.path !== "/feedback" && <p class="tell"><a href={`/feedback?from=${encodeURIComponent(page.path)}`} target="_blank" rel="noopener">Tell us what you think<span class="vh"> (opens in a new tab)</span></a></p>}
           </main>
           <footer class="site-footer">
             <div class="wrap">
               <div><p class="brand">{business.name}</p><p>Rehab plans, adjusted week by week.</p></div>
               <nav aria-label="Footer">
-                <ul role="list">{FOOTER.map(([href, label]) => <li><a href={href}>{label}</a></li>)}</ul>
+                <ul role="list">{(page.hasAccounts ? TEST_FOOTER : FOOTER).map(([href, label]) => <li><a href={href}>{label}</a></li>)}</ul>
               </nav>
             </div>
           </footer>

@@ -31,6 +31,7 @@ export const lateText = (status: ClientStatus, now: Date) => `${nothingSince(sta
 function Said({ status, now }: { status: ClientStatus; now: Date }) {
   const { item, openCount, isQuiet } = status;
   if (status.kind === "late") return <span class="said">{lateText(status, now)}</span>;
+  if (status.kind === "withdrawn") return <span class="said">You can't see their check-ins. Contact them directly.</span>;
   if (!item || status.kind === "archived") return null;
   const isCut = item.note.length > QUOTE;
   return (
@@ -57,7 +58,7 @@ export const ClientList = ({ rows, now, selected }: { rows: ClientRow[]; now: Da
 
 const WORDS = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
 export function summaryLine(rows: ClientRow[]): string {
-  const said = ([["review", "needs a look", "need a look"], ["note", "left a note", "left a note"], ["late", "is late checking in", "are late checking in"], ["setup", "needs exercises", "need exercises"]] as const).flatMap(([kind, one, many]) => {
+  const said = ([["review", "needs a look", "need a look"], ["note", "left a note", "left a note"], ["withdrawn", "withdrew consent", "withdrew consent"], ["late", "is late checking in", "are late checking in"], ["setup", "needs exercises", "need exercises"]] as const).flatMap(([kind, one, many]) => {
     const n = rows.filter((r) => r.status.kind === kind).length;
     return n ? [`${WORDS[n] ?? n} ${n === 1 ? one : many}.`] : [];
   });

@@ -1,5 +1,6 @@
 import { CADENCES, CHECK_IN_METHODS, EXERCISE_STATUSES } from "./types.ts";
 import type { Cadence, CheckInMethod, Exercise, ExerciseStatus } from "./types.ts";
+import { FEEDBACK_KINDS, type FeedbackKind } from "./accounts.ts";
 import { parsePounds } from "./money.ts";
 import { addDays, isCalendarDay, ukDay } from "./dates.ts";
 
@@ -175,4 +176,13 @@ export function validateCheckIn(method: CheckInMethod, form: Form): Result<Check
       answers = { pain: r.scale("pain", "a number for pain", 0, 10) };
   }
   return r.done({ answers, note });
+}
+
+export function validateFeedback(form: Form): Result<{ kind: FeedbackKind; body: string }> {
+  const r = new Reader(form);
+  return r.done({ kind: r.choice("kind", "good, bad or an idea", Object.keys(FEEDBACK_KINDS) as FeedbackKind[]), body: r.text("body", "a few words", 2000) });
+}
+export function validateName(form: Form): Result<{ name: string }> {
+  const r = new Reader(form);
+  return r.done({ name: r.text("name", "a name", 60) });
 }
