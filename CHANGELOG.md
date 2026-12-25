@@ -5,6 +5,10 @@ The version is set in `package.json`, shown at the bottom of every page of the t
 - **0.x** is for testing with invented clients. The middle number goes up for new features, the last for fixes.
 - **1.0.0** is the first version real clients use.
 
+## 0.1.1 (25 December 2026)
+
+- The owner's pages are behind a second login, from Cloudflare. The Sign in button now goes through it smoothly.
+
 ## 0.1.0 (25 December 2026): the PT prototype
 
 The first version for a PT to try, at test.bridgeway.fit.

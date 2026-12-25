@@ -9,6 +9,7 @@ export interface AppEnv {
     /** Where app feedback is sent as well as saved. Both are needed. */ EMAIL?: SendEmail; FEEDBACK_TO?: string;
     /** Lets Bridgeway email people their links, through Resend. */ RESEND_EMAIL_TOKEN?: string;
     /** "on" lets a link be shown to pass on by hand. Only for a test with invented clients. */ HAND_LINKS?: string;
+    /** The Cloudflare Access login that guards /owner, such as https://team.cloudflareaccess.com. Unset where nothing guards it. */ OWNER_LOGIN?: string;
   };
   Variables: { account: Account | null };
 }

@@ -22,7 +22,8 @@ const app = new Hono<AppEnv>();
 app.use(secureHeaders({
   contentSecurityPolicy: {
     defaultSrc: ["'none'"], styleSrc: ["'self'"], fontSrc: ["'self'"], imgSrc: ["'self'"], scriptSrc: ["'none'"], manifestSrc: ["'self'"],
-    formAction: ["'self'"], baseUri: ["'none'"], frameAncestors: ["'none'"],
+    // Pressing Sign in takes the owner through Cloudflare's login, and a browser checks every step against this.
+    formAction: [(c) => (c.env.OWNER_LOGIN ? `'self' ${c.env.OWNER_LOGIN}` : "'self'")], baseUri: ["'none'"], frameAncestors: ["'none'"],
   },
   referrerPolicy: "strict-origin-when-cross-origin",
   xFrameOptions: "DENY",

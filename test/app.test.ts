@@ -26,6 +26,11 @@ describe("pages", () => {
     expect(html.match(/<h1/g)).toHaveLength(1);
     expect(html).not.toMatch(/\bVAT\b|style="/);
   });
+  it("lets forms lead only to the owner's login, and only where one is set", async () => {
+    const formAction = async (e: object) => (await get("/", undefined, { ...env, ...e })).headers.get("Content-Security-Policy")!.match(/form-action ([^;]*)/)![1];
+    expect(await formAction({})).toBe("'self'");
+    expect(await formAction({ OWNER_LOGIN: "https://team.cloudflareaccess.com" })).toBe("'self' https://team.cloudflareaccess.com");
+  });
   it("marks legal drafts and gives a useful 404", async () => {
     for (const p of ["/terms", "/privacy", "/cancellation-and-refunds"]) expect(await text(get(p))).toContain("Draft: needs legal review");
     const r = await get("/nope");
