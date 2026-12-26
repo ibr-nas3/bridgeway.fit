@@ -21,6 +21,9 @@ export function reviewReasons(c: Pick<CheckIn, "method" | "answers" | "painCap">
   }
   return reasons;
 }
+/** Most check-ins one rehab plan takes in any 24 hours, so a PT's pages stay quick to open. */
+export const CHECK_INS_A_DAY = 30;
+
 /** Anything marked, or anything a client took the time to write, waits for the PT. */
 export const needsLook = (c: Pick<CheckIn, "method" | "answers" | "painCap" | "note">) => reviewReasons(c).length > 0 || c.note !== "";
 

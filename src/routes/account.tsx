@@ -4,7 +4,7 @@ import { currentTime, hasAccounts, pageInfo, type AppEnv, type Ctx } from "../co
 import { addCover, addFeedback, createInvite, createPt, endAllSessions, endSession, findByEmail, findInvite, findSession, getConsent, getCover, giveConsent, listClientAccess, listFeedback, listPtAccess, removeCover, setEmail, useInvite, withdrawConsent } from "../db/accounts.ts";
 import { listCopiesOf } from "../db/rehab.ts";
 import { deleteClient, deletePt } from "../db/retention.ts";
-import { count, getService, mayEmailLink, setCoverNotes, switchOff, switchOn, type Watched } from "../db/service.ts";
+import { count, getService, hasSentAllLinks, mayEmailLink, mayTellOfWithdrawal, setCoverNotes, switchOff, switchOn, uncountLink, type Watched } from "../db/service.ts";
 import { canSwitchOff, DEVICE_LINK_MINUTES, FEEDBACK_KINDS, feedbackPath, hashToken, INVITE_DAYS, REQUESTED_LINK_MINUTES, SESSION_DAYS, tokenIn, type Account, type FeedbackKind } from "../domain/accounts.ts";
 import { formatDate, formatTime } from "../domain/dates.ts";
 import { validateEmail, validateFeedback, validatePerson, type Form } from "../domain/validation.ts";
@@ -81,16 +81,33 @@ export async function giveLink(c: Ctx, to: Pick<Account, "id" | "name" | "email"
   if (!to.email && canHandLinks(c)) return c.html(<InvitePage page={page} name={to.name} link={inviteLink(c, await createInvite(c.env.DB, to.id, new Date()))} back={back} />);
   if (!to.email) return c.html(<MessagePage page={page} title="Add an email address first"><p>Bridgeway emails {to.name} their link, so it needs their address.</p><p><a href={back}>Back</a></p></MessagePage>, 422);
   if (!canEmailLinks(c)) return c.html(<MessagePage page={page} title="Email isn't working yet"><p>No link was sent. Tell the person who runs Bridgeway.</p><p><a href={back}>Back</a></p></MessagePage>, 503);
-  if (!(await mayEmailLink(c.env.DB, to.id, new Date()))) return c.html(<MessagePage page={page} title="A link was sent a moment ago"><p>Nothing new was sent. If you've just changed their address, the old link has stopped working.</p><p>You can send another in two minutes, up to six a day.</p><p><a href={back}>Back</a></p></MessagePage>, 429);
-  const link = inviteLink(c, await createInvite(c.env.DB, to.id, new Date()));
+  const now = new Date();
+  // Not `invitedBy`, which is empty for a client who has already joined.
+  const sender = signedIn(c);
+  const sentBy = sender.role === "pt" ? sender.id : undefined;
+  if (!(await mayEmailLink(c.env.DB, to.id, now, false, sentBy))) {
+    if (sentBy && (await hasSentAllLinks(c.env.DB, sentBy, now))) return c.html(<MessagePage page={page} title="No link was sent"><p>Nothing was sent. You've reached today's limit for sending links. Any address you entered is saved, and if it's a new one, the old link has stopped working.</p><p>You can try again tomorrow.</p><p><a href={back}>Back</a></p></MessagePage>, 429);
+    return c.html(<MessagePage page={page} title="A link was sent a moment ago"><p>Nothing new was sent. If you've just changed their address, the old link has stopped working.</p><p>You can send another in two minutes, up to six a day.</p><p><a href={back}>Back</a></p></MessagePage>, 429);
+  }
+  const token = await createInvite(c.env.DB, to.id, now, INVITE_DAYS * 1440, { email: to.email });
+  if (!token) {
+    await uncountLink(c.env.DB, to.id, now, false, sentBy);
+    return c.html(<MessagePage page={page} title="Their address has just changed"><p>No link was sent. Go back and try again.</p><p><a href={back}>Back</a></p></MessagePage>, 409);
+  }
+  const link = inviteLink(c, token);
   const isSent = await (invitedBy ? emailInvite(c, to.email, link, invitedBy) : emailNewLink(c, to.email, link, INVITE_DAYS * 1440));
   return isSent ? c.html(<LinkSentPage page={page} name={to.name} email={to.email} back={back} />)
     : c.html(<MessagePage page={page} title="The email didn't go"><p>Nothing was sent to {to.email}. Check the address, then try again in two minutes.</p><p><a href={back}>Back</a></p></MessagePage>, 502);
 }
-/** A PT with an email address is told to look. What happened is only shown in the app. */
-async function tellPt(c: Ctx, ptId: string | null) {
+/**
+ * A PT with an email address is told to look. What happened is only shown in the app. `withdrawnBy` is the client who
+ * withdrew consent: they can do that again and again, so it is not emailed every time.
+ */
+async function tellPt(c: Ctx, ptId: string | null, withdrawnBy?: string) {
   const pt = (await listPtAccess(c.env.DB, new Date())).find((a) => a.account.ptId === ptId)?.account;
-  if (pt?.email && canEmailLinks(c)) await afterwards(c, emailPtToLook(c, pt.email, pageInfo(c).origin));
+  if (!pt?.email || !canEmailLinks(c)) return;
+  if (withdrawnBy && !(await mayTellOfWithdrawal(c.env.DB, withdrawnBy, new Date()))) return;
+  await afterwards(c, emailPtToLook(c, pt.email, pageInfo(c).origin));
 }
 
 accountRoutes.get("/sign-in", (c) => (c.get("account") ? c.redirect("/", 303) : c.html(<SignInPage page={pageInfo(c)} />)));
@@ -110,7 +127,10 @@ accountRoutes.post("/sign-in/email", async (c) => {
   await afterwards(c, (async () => {
     for (const account of await findByEmail(c.env.DB, email)) {
       const now = new Date();
-      if (await mayEmailLink(c.env.DB, account.id, now)) await emailNewLink(c, email, inviteLink(c, await createInvite(c.env.DB, account.id, now, REQUESTED_LINK_MINUTES)));
+      if (!(await mayEmailLink(c.env.DB, account.id, now, true))) continue;
+      const token = await createInvite(c.env.DB, account.id, now, REQUESTED_LINK_MINUTES, { email, isRequested: true });
+      if (token) await emailNewLink(c, email, inviteLink(c, token));
+      else await uncountLink(c.env.DB, account.id, now, true);
     }
   })());
   return c.html(<SignInPage page={pageInfo(c)} isAsked />);
@@ -124,7 +144,7 @@ accountRoutes.on(["GET", "POST"], "/join/:token", async (c) => {
   if (!invited && !account) await watch(c, "bad-link", "", "A lot of sign-in links that don't work have been tried in the last hour.");
   // Using it here would sign them out of the account they are in, with no way back.
   if (!invited || account) return c.html(<JoinProblemPage page={page} signedIn={account} invited={invited} />, invited ? 409 : 410);
-  if (c.req.method === "GET") return c.html(<JoinPage page={page} account={invited} token={token} />);
+  if (c.req.method !== "POST") return c.html(<JoinPage page={page} account={invited} token={token} />);
   const session = await useInvite(c.env.DB, token, new Date());
   if (!session) return c.html(<JoinProblemPage page={page} signedIn={null} invited={null} />, 410);
   keepSession(c, session);
@@ -155,7 +175,7 @@ accountRoutes.on(["GET", "POST"], "/account/delete", async (c) => {
   const account = signedIn(c);
   if (account.role !== "client") return c.notFound();
   const show = (error?: string) => c.html(<DeletePage page={pageInfo(c)} what="own" name={account.name} action="/account/delete" back="/account" error={error} />, error ? 422 : 200);
-  if (c.req.method === "GET") return show();
+  if (c.req.method !== "POST") return show();
   if ((await readForm(c)).confirm !== "yes") return show("Tick the box to confirm. Nothing was deleted.");
   await deleteClient(c.env.DB, account.id, new Date());
   await tellPt(c, account.ptId);
@@ -178,7 +198,7 @@ accountRoutes.post("/consent/withdraw", async (c) => {
   const account = signedIn(c);
   if ((await getConsent(c.env.DB, account.id)).givenAt) {
     await withdrawConsent(c.env.DB, account.id, new Date());
-    await tellPt(c, account.ptId);
+    await tellPt(c, account.ptId, account.id);
   }
   return c.redirect("/account?saved=withdrawn#saved", 303);
 });
@@ -195,8 +215,9 @@ accountRoutes.post("/feedback", async (c) => {
   const path = feedbackPath(typeof values.from === "string" ? values.from : undefined);
   const result = validateFeedback(values);
   if (!result.ok) return c.html(<FeedbackPage page={pageInfo(c)} from={path} state={{ values, errors: result.errors }} sent={false} />, 422);
-  await addFeedback(c.env.DB, account.id, { ...result.value, path }, new Date());
-  await emailFeedback(c, account, { ...result.value, path });
+  const outcome = await addFeedback(c.env.DB, account.id, { ...result.value, path }, new Date());
+  if (outcome === "refused") return c.html(<FeedbackPage page={pageInfo(c)} from={path} state={{ values, errors: { body: "This wasn't saved, because you've sent a lot today. Try again tomorrow." } }} sent={false} isRefused />, 429);
+  if (outcome === "stored") await emailFeedback(c, account, { ...result.value, path });
   return c.redirect(`/feedback?sent=1&from=${encodeURIComponent(path)}`, 303);
 });
 
@@ -243,7 +264,7 @@ accountRoutes.on(["GET", "POST"], "/owner/pts/:id/delete", async (c) => {
   const pt = await findPt(c);
   if (!pt) return c.notFound();
   const show = (error?: string) => c.html(<DeletePage page={pageInfo(c)} what="pt" name={pt.name} action={`/owner/pts/${pt.id}/delete`} back="/owner" error={error} />, error ? 422 : 200);
-  if (c.req.method === "GET") return show();
+  if (c.req.method !== "POST") return show();
   if ((await readForm(c)).confirm !== "yes") return show("Tick the box to confirm. Nothing was deleted.");
   await deletePt(c.env.DB, pt.ptId!, new Date());
   return c.redirect("/owner?saved=deleted#saved", 303);
@@ -254,7 +275,7 @@ accountRoutes.on(["GET", "POST"], "/owner/pts/:id/clients/:client/delete", async
   if (!client) return c.notFound();
   const back = `/owner/pts/${pt.id}/clients`;
   const show = (error?: string) => c.html(<DeletePage page={pageInfo(c)} what="client" name={client.name} action={`${back}/${client.id}/delete`} back={back} error={error} />, error ? 422 : 200);
-  if (c.req.method === "GET") return show();
+  if (c.req.method !== "POST") return show();
   if ((await readForm(c)).confirm !== "yes") return show("Tick the box to confirm. Nothing was deleted.");
   await deleteClient(c.env.DB, client.id, new Date());
   await tellPt(c, client.ptId);
@@ -289,7 +310,7 @@ accountRoutes.on(["GET", "POST"], "/off", async (c) => {
   const back = startOf(account);
   if ((await getService(c.env.DB)).closedAt) return c.redirect(back, 303);
   const show = (error?: string) => c.html(<OffPage page={pageInfo(c)} back={back} error={error} />, error ? 422 : 200);
-  if (c.req.method === "GET") return show();
+  if (c.req.method !== "POST") return show();
   if ((await readForm(c)).confirm !== "yes") return show("Tick the box to confirm. Bridgeway is still on.");
   const now = new Date();
   const who = account.role === "owner" ? "the owner" : "the person who covers for the owner";

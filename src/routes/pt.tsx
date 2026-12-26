@@ -194,7 +194,8 @@ ptRoutes.post("/rehab/:id/access/:action{invite|link|sign-out}", async (c) => {
     email = asked ?? email;
   }
   const id = mine?.id ?? await addClientAccount(c.env.DB, plan.ptId, plan.id, plan.clientLabel, now);
-  if (!id) return c.notFound();
+  // Someone else has just given this plan a client. The plan page shows who.
+  if (!id) return c.redirect(back, 303);
   if (email !== (mine?.email ?? null) && !(await setEmail(c.env.DB, id, email!))) return c.redirect(back, 303);
   return giveLink(c, { id, name: mine?.name ?? plan.clientLabel, email }, back, mine?.joinedAt ? null : pt.name);
 });
@@ -301,7 +302,7 @@ ptRoutes.on(["GET", "POST"], "/rehab/:id/annotations/:entry", async (c) => {
   const note = detail.annotations.find((a) => a.id === c.req.param("entry"));
   if (!note) return c.notFound();
   const show = (state: FormState, status: 200 | 422) => c.html(<NotePage page={pageInfo(c)} detail={detail} note={note} state={state} />, status);
-  if (c.req.method === "GET") return show({ values: { exerciseId: note.exerciseId ?? "", body: note.body }, errors: {} }, 200);
+  if (c.req.method !== "POST") return show({ values: { exerciseId: note.exerciseId ?? "", body: note.body }, errors: {} }, 200);
   const values = await readForm(c);
   const result = validateAnnotation(values, ids(detail), !note.change);
   if (!result.ok) return show({ values, errors: result.errors }, 422);
@@ -344,7 +345,7 @@ ptRoutes.on(["GET", "POST"], "/rehab/:id/exercises/:entry", async (c) => {
   const current = exerciseValues(exercise);
   const was = JSON.stringify(current);
   const show = (state: FormState, status: 200 | 409 | 422) => c.html(<ExercisePage page={pageInfo(c)} detail={detail} exercise={exercise} now={now} was={status === 422 ? state.values.was : was} state={state} />, status);
-  if (c.req.method === "GET") {
+  if (c.req.method !== "POST") {
     return show({ values: current, errors: {} }, 200);
   }
   const values = await readForm(c);

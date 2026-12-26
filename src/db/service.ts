@@ -49,12 +49,45 @@ export async function count(db: D1Database, watched: Watched, about: string, now
   return warned!.meta.changes > 0;
 }
 
-/** Whether this account may be emailed another link now: one every two minutes, and six a day. Counts it if so. */
-export async function mayEmailLink(db: D1Database, accountId: string, now: Date): Promise<boolean> {
-  const kind = `link:${accountId}`;
+/** How much email and app feedback one account can cause, so nobody can flood an inbox or use up the day's sending. */
+export const LIMITS = { linkWaitMinutes: 2, linksADay: 6, ptLinksADay: 20, feedbackADay: 20, withdrawalEmailWaitMinutes: 60 } as const;
+/** For event kinds that end in an account's id, such as `link:` and that id. It gives back the id. */
+export const EVENT_ACCOUNT = "substr(kind, instr(kind, ':') + 1)";
+
+/** Links people ask for themselves are counted apart, so a stranger asking cannot stop a PT or the owner sending one. */
+const linkKind = (accountId: string, isRequested: boolean) => `${isRequested ? "asked" : "link"}:${accountId}`;
+const ptKind = (ptAccountId: string) => `sends:${ptAccountId}`;
+const before = (now: Date, ms: number) => new Date(now.getTime() - ms).toISOString();
+
+/**
+ * Whether this account may be emailed another link now: one every two minutes, and six a day. `sentBy` is the PT's
+ * account when a PT is sending, who also has a daily limit across all their clients. Counts it for both, or neither.
+ */
+export async function mayEmailLink(db: D1Database, accountId: string, now: Date, isRequested = false, sentBy?: string): Promise<boolean> {
   const { meta } = await db.prepare(
-    `INSERT INTO events (kind, at) SELECT ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM events WHERE kind = ?1 AND at > ?3)
-       AND (SELECT COUNT(*) FROM events WHERE kind = ?1 AND at > ?4) < 6`,
-  ).bind(kind, now.toISOString(), new Date(now.getTime() - 2 * 60_000).toISOString(), new Date(now.getTime() - 24 * HOUR).toISOString()).run();
+    `INSERT INTO events (kind, at) SELECT column1, ?2 FROM (VALUES (?1), (?5)) WHERE column1 IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM events WHERE kind = ?1 AND at > ?3)
+       AND (SELECT COUNT(*) FROM events WHERE kind = ?1 AND at > ?4) < ?6
+       AND (SELECT COUNT(*) FROM events WHERE kind = ?5 AND at > ?4) < ?7`,
+  ).bind(linkKind(accountId, isRequested), now.toISOString(), before(now, LIMITS.linkWaitMinutes * 60_000), before(now, 24 * HOUR), sentBy ? ptKind(sentBy) : null, LIMITS.linksADay, LIMITS.ptLinksADay).run();
+  return meta.changes > 0;
+}
+/** After a refusal, to tell the PT whether it was their own daily limit. */
+export async function hasSentAllLinks(db: D1Database, ptAccountId: string, now: Date): Promise<boolean> {
+  const r = await db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind = ? AND at > ?").bind(ptKind(ptAccountId), before(now, 24 * HOUR)).first<{ n: number }>();
+  return r!.n >= LIMITS.ptLinksADay;
+}
+/** For a link that was counted and then not made, so it can be asked for again at once. */
+export async function uncountLink(db: D1Database, accountId: string, now: Date, isRequested = false, sentBy?: string) {
+  // One row of each only: a PT can have two links counted in the same instant.
+  const one = db.prepare("DELETE FROM events WHERE rowid = (SELECT rowid FROM events WHERE kind = ? AND at = ? LIMIT 1)");
+  const kinds = [linkKind(accountId, isRequested), ...(sentBy ? [ptKind(sentBy)] : [])];
+  await db.batch(kinds.map((kind) => one.bind(kind, now.toISOString())));
+}
+
+/** Whether a PT may be emailed that this client has withdrawn consent: once an hour. Counts it if so. */
+export async function mayTellOfWithdrawal(db: D1Database, clientAccountId: string, now: Date): Promise<boolean> {
+  const { meta } = await db.prepare("INSERT INTO events (kind, at) SELECT ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM events WHERE kind = ?1 AND at > ?3)")
+    .bind(`told:${clientAccountId}`, now.toISOString(), before(now, LIMITS.withdrawalEmailWaitMinutes * 60_000)).run();
   return meta.changes > 0;
 }

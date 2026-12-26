@@ -17,6 +17,7 @@ import { ClientAccess } from "./access.tsx";
 import { Answers, Dose, METHOD_NAME, noteSubject, NoteText, PlanFacts } from "./rehab.tsx";
 
 const WEEKS_SHOWN = 8;
+const blankNote: FormState = { values: {}, errors: {} };
 const SAVED: Record<string, string> = {
   created: "Rehab plan created.", note: "Note saved. Your client can see it.", reply: "Saved as a reply. Your client can see it, and that you've looked.",
   looked: "Marked as looked at. Your client can see that.", exercise: "Exercise saved.",
@@ -132,6 +133,15 @@ function SaveButtons({ open, now, label, state, prefix }: { open: CheckIn[]; now
 }
 
 const LINKED = 4;
+/** Each waiting check-in shown in full lists others, so a cap on both keeps the page from growing with their square. */
+const FULL = 10;
+const ROUTINE = 30;
+/** The one being replied to and any ticked for it stay on the page, then the most urgent, which Today points to. */
+function inFull(open: CheckIn[], note: FormState): CheckIn[] {
+  const chosen = [note.values.open, note.values.answers].flat();
+  const kept = new Set([...open.filter((c) => chosen.includes(c.id)), ...open.filter((c) => !chosen.includes(c.id))].slice(0, FULL));
+  return open.filter((c) => kept.has(c));
+}
 /** One waiting check-in with everything a PT can do about it, so a reply always belongs to what it answers. */
 function Waiting({ c, others, shown, exercises, base, now, note, isOpen, canEdit, canWrite }: {
   c: CheckIn; others: CheckIn[]; /** Routine check-ins the PT can also see here. */ shown: CheckIn[]; exercises: Exercise[];
@@ -279,12 +289,15 @@ export function RehabPage({ page, detail, now, edit, status, note, exercise, acc
   const canEdit = edit === "ok";
   const weeks = allWeeks(detail, now);
   const shownWeeks = showAll ? weeks : weeks.slice(0, WEEKS_SHOWN);
-  const shown = checkIns.filter((c) => !c.lookedAt && !needsLook(c) && shownWeeks.includes(weekOf(plan.startDate, new Date(c.loggedAt))));
+  // Newest first. Replying or marking clears these too, and the rest wait for a later one.
+  const shown = checkIns.filter((c) => !c.lookedAt && !needsLook(c) && shownWeeks.includes(weekOf(plan.startDate, new Date(c.loggedAt)))).slice(0, ROUTINE);
   const isNew = canEdit && !plan.withdrawnAt && (onPlan.length === 0 || detail.annotations.length === 0) && checkIns.length === 0;
   const isAdding = saved === "exercise-added";
   // A reply that could not be saved opens again under the check-in it was for.
   const hasNoteErrors = Object.keys(note.errors).length > 0;
   const replyingTo = hasNoteErrors ? open.find((c) => c.id === note.values.open) : undefined;
+  const full = inFull(open, hasNoteErrors ? note : blankNote);
+  const more = open.filter((c) => !full.includes(c));
   const isLate = today.kind === "late";
   const progress = <section class="card" aria-labelledby="progress"><h2 id="progress" class="vh">Progress</h2><ProgressView detail={detail} now={now} /></section>;
   const writeNote = canEdit && (
@@ -345,8 +358,12 @@ export function RehabPage({ page, detail, now, edit, status, note, exercise, acc
           )}
           {open.length > 0 && (
             <section class="card attention" aria-labelledby="open"><h2 id="open">Waiting for you{open.length > 1 && ` (${open.length})`}</h2>
-              {open.map((c, i) => <Waiting c={c} others={open.filter((o) => o !== c)} shown={shown} exercises={onPlan} base={base} now={now} canEdit={canEdit} canWrite={page.canWrite}
+              {full.map((c, i) => <Waiting c={c} others={full.filter((o) => o !== c)} shown={shown} exercises={onPlan} base={base} now={now} canEdit={canEdit} canWrite={page.canWrite}
                 note={replyingTo === c ? note : null} isOpen={replyingTo ? replyingTo === c : i === 0} />)}
+              {more.length > 0 && <>
+                <p><b>{more.length === 1 ? "1 more is waiting. It appears" : `${more.length} more are waiting. They appear`} here as you deal with these.</b></p>
+                <ul>{more.map((c) => <li>{subject(c, now)}</li>)}</ul>
+              </>}
               <p class="quiet">Mark it as looked at if you've spoken to them another way. Either way, they can see that you've looked.</p>
             </section>
           )}

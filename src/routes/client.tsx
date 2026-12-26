@@ -32,7 +32,12 @@ clientRoutes.get("/:id", async (c) => {
   return c.html(<ClientPage page={page} detail={detail} now={await currentTime(c)} mode={(await hasAgreed(c)) ? "client" : "read"} sent={page.canWrite && c.req.query("sent") === "1"} />);
 });
 
-// Check-ins are accepted whatever the PT's cap says, so a flare-up is never turned away.
+const NOT_SENT = {
+  limit: "You've sent a lot of check-ins today, so this one wasn't sent. Please contact your PT directly.",
+  withdrawn: "This wasn't sent, because you no longer agree to share check-ins. Please contact your PT directly.",
+};
+
+// Check-ins are accepted whatever the PT's cap says. Only a day's limit far above real use turns one away, and says so.
 clientRoutes.on(["GET", "POST"], "/:id/check-in/:method", async (c) => {
   const detail = await load(c, c.req.param("id"));
   const method = detail?.plan.methods.find((m) => m === c.req.param("method"));
@@ -40,14 +45,17 @@ clientRoutes.on(["GET", "POST"], "/:id/check-in/:method", async (c) => {
   const { plan } = detail;
   const page = pageInfo(c);
   if (!plan.archivedAt && !(await hasAgreed(c))) return c.redirect("/consent", 303);
-  if (c.req.method === "GET" && !plan.archivedAt) return c.html(<CheckInPage page={page} plan={plan} method={method} state={{ values: {}, errors: {} }} />);
-  const values = c.req.method === "GET" ? {} : await readForm(c);
+  if (c.req.method !== "POST" && !plan.archivedAt) return c.html(<CheckInPage page={page} plan={plan} method={method} state={{ values: {}, errors: {} }} />);
+  const values = c.req.method !== "POST" ? {} : await readForm(c);
   if (plan.archivedAt) return c.html(<ClosedPage page={page} plan={plan} note={typeof values.note === "string" ? values.note : ""} />, 409);
   // The public preview takes taps only and stores nothing. See docs/adr/0001.
   if (!page.canWrite) delete values.note;
   const result = validateCheckIn(method, values);
   if (!result.ok) return c.html(<CheckInPage page={page} plan={plan} method={method} state={{ values, errors: result.errors }} />, 422);
   if (!page.canWrite) return c.html(<ExampleSentPage page={page} plan={plan} method={method} answers={result.value.answers} />);
-  await addCheckIn(c.env.DB, plan, method, result.value, new Date(), hasAccounts(c));
-  return c.redirect(`/client/${plan.id}?sent=1`, 303);
+  const outcome = await addCheckIn(c.env.DB, plan, method, result.value, new Date(), hasAccounts(c));
+  if (outcome === "stored" || outcome === "repeat") return c.redirect(`/client/${plan.id}?sent=1`, 303);
+  // Closed between loading the page and saving.
+  if (outcome === "archived") return c.html(<ClosedPage page={page} plan={plan} note={result.value.note} />, 409);
+  return c.html(<CheckInPage page={page} plan={plan} method={method} state={{ values, errors: {} }} notSent={NOT_SENT[outcome]} />, outcome === "limit" ? 429 : 409);
 });

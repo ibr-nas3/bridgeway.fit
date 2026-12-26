@@ -181,15 +181,16 @@ export function ClientPage({ page, detail, now, mode, sent }: { page: PageInfo; 
   );
 }
 
-export function CheckInPage({ page, plan, method, state }: { page: PageInfo; plan: RehabPlan; method: CheckInMethod; state: FormState }) {
+export function CheckInPage({ page, plan, method, state, notSent }: { page: PageInfo; plan: RehabPlan; method: CheckInMethod; state: FormState; /** Why a complete check-in was turned away. */ notSent?: string }) {
   const pain = <Choices state={state} name="pain" legend="Pain" ends={["0 is no pain", "10 is the worst you can imagine"]} options={numbers(0, 10)} scale />;
   const [title] = LINK[method];
   return (
-    <Layout page={page} title={titled(state, title)} description="Log how your rehab is going." isPrivate area="client" narrow preview="An example check-in. Nothing you tap is kept, and no PT receives it.">
+    <Layout page={page} title={notSent ? `Error: ${title}` : titled(state, title)} description="Log how your rehab is going." isPrivate area="client" narrow preview="An example check-in. Nothing you tap is kept, and no PT receives it.">
       <p class="crumb"><a href={`/client/${plan.id}`}>Your rehab plan</a></p>
       <h1>{title}</h1>
       <Urgent />
       <ErrorSummary errors={state.errors} />
+      {notSent && <div class="error-summary" role="alert" tabindex={-1} autofocus><h2>Your check-in was not sent</h2><p>{notSent}</p></div>}
       <WriteForm action={`/client/${plan.id}/check-in/${method}`} canWrite>
         {method === "questionnaire" && <>
           {pain}

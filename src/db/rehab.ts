@@ -1,6 +1,6 @@
 import type { PlanActivity } from "../domain/caseload.ts";
 import { dose, exerciseChange, planChange } from "../domain/changes.ts";
-import { needsLook } from "../domain/review.ts";
+import { CHECK_INS_A_DAY, needsLook } from "../domain/review.ts";
 import { CONSENT } from "../domain/accounts.ts";
 import { KEEP } from "../domain/retention.ts";
 import type { Annotation, CheckIn, CheckInMethod, Copies, CopyKind, Exercise, ExerciseStatus, RehabPlan } from "../domain/types.ts";
@@ -258,16 +258,35 @@ export async function changeExercise(db: D1Database, planId: string, before: Exe
   ]);
 }
 
-/** Only the client's newest check-in can make this a repeat, and not once the PT has looked: the same again after that is news. */
-export async function addCheckIn(db: D1Database, plan: RehabPlan, method: CheckInMethod, input: CheckInInput, now: Date, needsConsent: boolean) {
+export type CheckInOutcome = "stored" | "repeat" | "limit" | "archived" | "withdrawn";
+
+/**
+ * Only the client's newest check-in can make this a repeat, and not once the PT has looked: the same again after
+ * that is news. The batch is one transaction, so the second statement sees what stopped the first.
+ */
+export async function addCheckIn(db: D1Database, plan: RehabPlan, method: CheckInMethod, input: CheckInInput, now: Date, needsConsent: boolean): Promise<CheckInOutcome> {
   const answers = JSON.stringify(input.answers);
-  await db.prepare(
-    `INSERT INTO check_ins (id, rehab_plan_id, method, answers, note, logged_at, pain_cap, needs_look) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
-     WHERE NOT EXISTS (
-       SELECT 1 FROM (SELECT * FROM check_ins WHERE rehab_plan_id = ?2 ORDER BY logged_at DESC, rowid DESC LIMIT 1)
-       WHERE method = ?3 AND answers = ?4 AND note = ?5 AND logged_at > ?9 AND looked_at IS NULL)
-       AND (?10 = 0 OR EXISTS (SELECT 1 FROM consents k JOIN rehab_plans r ON r.client_account_id = k.account_id WHERE r.id = ?2 AND k.withdrawn_at IS NULL))
-       AND EXISTS (SELECT 1 FROM rehab_plans WHERE id = ?2 AND archived_at IS NULL)`,
-  ).bind(crypto.randomUUID(), plan.id, method, answers, input.note, now.toISOString(), plan.painCap,
-    needsLook({ method, answers: input.answers, note: input.note, painCap: plan.painCap }) ? 1 : 0, repeatSince(now), needsConsent ? 1 : 0).run();
+  const isRepeat = `EXISTS (
+    SELECT 1 FROM (SELECT * FROM check_ins WHERE rehab_plan_id = ?2 ORDER BY logged_at DESC, rowid DESC LIMIT 1)
+    WHERE method = ?3 AND answers = ?4 AND note = ?5 AND logged_at > ?9 AND looked_at IS NULL)`;
+  const hasConsent = "(?10 = 0 OR EXISTS (SELECT 1 FROM consents k JOIN rehab_plans r ON r.client_account_id = k.account_id WHERE r.id = ?2 AND k.withdrawn_at IS NULL))";
+  const isOpen = "EXISTS (SELECT 1 FROM rehab_plans WHERE id = ?2 AND archived_at IS NULL)";
+  // The second statement takes the first ten of these, so add anything only the INSERT needs at the end.
+  const values = [crypto.randomUUID(), plan.id, method, answers, input.note, now.toISOString(), plan.painCap,
+    needsLook({ method, answers: input.answers, note: input.note, painCap: plan.painCap }) ? 1 : 0, repeatSince(now), needsConsent ? 1 : 0];
+  const [added, why] = await db.batch([
+    db.prepare(
+      `INSERT INTO check_ins (id, rehab_plan_id, method, answers, note, logged_at, pain_cap, needs_look) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+       WHERE NOT ${isRepeat} AND ${hasConsent} AND ${isOpen}
+         AND (SELECT COUNT(*) FROM check_ins WHERE rehab_plan_id = ?2 AND logged_at > ?11) < ?12
+       RETURNING id`,
+    ).bind(...values, daysBefore(now, 1), CHECK_INS_A_DAY),
+    db.prepare(`SELECT ${isOpen} AS is_open, ${hasConsent} AS has_consent, ${isRepeat} AS is_repeat`).bind(...values),
+  ]);
+  if (added!.results.length) return "stored";
+  const { is_open, has_consent, is_repeat } = why!.results[0] as { is_open: number; has_consent: number; is_repeat: number };
+  // A closed plan or withdrawn consent comes first, so neither is ever reported as sent.
+  if (!is_open) return "archived";
+  if (!has_consent) return "withdrawn";
+  return is_repeat ? "repeat" : "limit";
 }

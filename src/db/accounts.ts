@@ -3,6 +3,7 @@ import { VERSION } from "../version.ts";
 import { consentWording, CONSENT, hashToken, INVITE_DAYS, isToken, newToken, SESSION_DAYS, type Account, type FeedbackKind, type Role } from "../domain/accounts.ts";
 import { slugify } from "../domain/validation.ts";
 import { rehabPlanStatements } from "./seed.ts";
+import { EVENT_ACCOUNT, LIMITS } from "./service.ts";
 
 const DAY = 86_400_000;
 const later = (now: Date, ms: number) => new Date(now.getTime() + ms).toISOString();
@@ -13,15 +14,26 @@ const toAccount = (r: AccountRow): Account => ({ id: r.id, role: r.role, ptId: r
 const ROLE = "CASE WHEN a.is_cover = 1 THEN 'cover' ELSE a.role END AS role";
 const COLUMNS = `a.id, ${ROLE}, a.pt_id, a.name, a.email, a.joined_at`;
 
-/** Makes a link's secret part. Only its hash is stored. Any older link that was never used stops working. */
-export async function createInvite(db: D1Database, accountId: string, now: Date, minutes = INVITE_DAYS * 24 * 60): Promise<string> {
+/**
+ * Makes a link's secret part. Only its hash is stored. Older links that were never used stop working, except that a
+ * link someone asked for replaces only other links asked for. A link that will be emailed is made only if `email` is
+ * still the account's address, so it returns null, and changes nothing, if the address has just been changed.
+ */
+export function createInvite(db: D1Database, accountId: string, now: Date, minutes?: number): Promise<string>;
+export function createInvite(db: D1Database, accountId: string, now: Date, minutes: number, to: { email: string; isRequested?: boolean }): Promise<string | null>;
+export async function createInvite(db: D1Database, accountId: string, now: Date, minutes = INVITE_DAYS * 24 * 60, to?: { email: string; isRequested?: boolean }): Promise<string | null> {
   const token = newToken();
-  await db.batch([
-    db.prepare("DELETE FROM invites WHERE account_id = ? AND used_at IS NULL").bind(accountId),
-    db.prepare("INSERT INTO invites (token_hash, account_id, created_at, expires_at) VALUES (?, ?, ?, ?)")
-      .bind(await hashToken(token), accountId, now.toISOString(), later(now, minutes * 60_000)),
+  const email = to?.email ?? null, requested = to?.isRequested ? 1 : 0;
+  const [, made] = await db.batch([
+    db.prepare(`DELETE FROM invites WHERE account_id = ?1 AND used_at IS NULL AND (?3 = 0 OR requested = 1)
+      AND (?2 IS NULL OR EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND email = ?2))`).bind(accountId, email, requested),
+    db.prepare(`INSERT INTO invites (token_hash, account_id, created_at, expires_at, requested)
+      SELECT ?1, id, ?3, ?4, ?6 FROM accounts WHERE id = ?2 AND (?5 IS NULL OR email = ?5)`)
+      .bind(await hashToken(token), accountId, now.toISOString(), later(now, minutes * 60_000), email, requested),
   ]);
-  return token;
+  if (made!.meta.changes > 0) return token;
+  if (!to) throw new Error("No such account");
+  return null;
 }
 /** Who an invite is for, without using it. Null if it is unknown, used, replaced or out of date. */
 export async function findInvite(db: D1Database, token: string, now: Date): Promise<Account | null> {
@@ -30,20 +42,25 @@ export async function findInvite(db: D1Database, token: string, now: Date): Prom
     .bind(await hashToken(token), now.toISOString()).first<AccountRow>();
   return r && toAccount(r);
 }
-/** Uses an invite once, however many times the button is pressed, and returns the new session's secret. */
+/**
+ * Uses an invite once, however many times the button is pressed, and returns the new session's secret. It all happens
+ * in one step, so signing out everywhere cannot miss a sign-in that is under way.
+ */
 export async function useInvite(db: D1Database, token: string, now: Date): Promise<string | null> {
   if (!isToken(token)) return null;
-  const at = now.toISOString();
-  const used = await db.prepare("UPDATE invites SET used_at = ?1 WHERE token_hash = ?2 AND used_at IS NULL AND expires_at > ?1 RETURNING account_id")
-    .bind(at, await hashToken(token)).first<{ account_id: string }>();
-  if (!used) return null;
-  const session = newToken();
-  await db.batch([
+  const at = now.toISOString(), hash = await hashToken(token), session = newToken();
+  const usable = "token_hash = ?1 AND used_at IS NULL AND expires_at > ?2";
+  const theirs = `(SELECT account_id FROM invites WHERE ${usable})`;
+  const [signedIn] = await db.batch([
     // Someone who presses the button just as Bridgeway is switched off must not be signed in when it reopens.
-    db.prepare("INSERT INTO sessions (token_hash, account_id, created_at, last_used_at) SELECT ?1, id, ?3, ?3 FROM accounts WHERE id = ?2 AND (role = 'owner' OR (SELECT closed_at FROM service) IS NULL)").bind(await hashToken(session), used.account_id, at),
-    db.prepare("UPDATE accounts SET joined_at = ? WHERE id = ? AND joined_at IS NULL").bind(at, used.account_id),
+    db.prepare(`INSERT INTO sessions (token_hash, account_id, created_at, last_used_at) SELECT ?3, id, ?2, ?2 FROM accounts
+      WHERE id = ${theirs} AND (role = 'owner' OR (SELECT closed_at FROM service) IS NULL)`).bind(hash, at, await hashToken(session)),
+    db.prepare(`UPDATE accounts SET joined_at = ?2 WHERE id = ${theirs} AND joined_at IS NULL`).bind(hash, at),
+    // Any other link they were sent stops working too.
+    db.prepare(`DELETE FROM invites WHERE used_at IS NULL AND token_hash <> ?1 AND account_id = ${theirs}`).bind(hash, at),
+    db.prepare(`UPDATE invites SET used_at = ?2 WHERE ${usable}`).bind(hash, at),
   ]);
-  return session;
+  return signedIn!.meta.changes > 0 ? session : null;
 }
 
 /** `isRenewed` means the browser's cookie should be given a fresh 30 days as well. */
@@ -108,7 +125,8 @@ export async function addCover(db: D1Database, name: string, email: string | nul
   await db.prepare("INSERT INTO accounts (id, role, is_cover, name, email, created_at) VALUES (?, 'owner', 1, ?, ?, ?) ON CONFLICT (id) DO NOTHING").bind(COVER_ID, name, email, now.toISOString()).run();
 }
 export async function removeCover(db: D1Database) {
-  await db.batch(["app_feedback WHERE account_id", "sessions WHERE account_id", "invites WHERE account_id", "accounts WHERE is_cover = 1 AND id"].map((from) => db.prepare(`DELETE FROM ${from} = ?`).bind(COVER_ID)));
+  // The next person to cover gets the same id, so their counts go too.
+  await db.batch([`events WHERE ${EVENT_ACCOUNT}`, "app_feedback WHERE account_id", "sessions WHERE account_id", "invites WHERE account_id", "accounts WHERE is_cover = 1 AND id"].map((from) => db.prepare(`DELETE FROM ${from} = ?`).bind(COVER_ID)));
 }
 
 /** Only this PT's own clients. */
@@ -136,16 +154,18 @@ export async function createPt(db: D1Database, name: string, now: Date, email: s
   return accountId;
 }
 
-/** Gives a rehab plan a client account, once. A plan never moves to another client, who would see the first one's history. */
+/**
+ * Gives a rehab plan a client account, once. A plan never moves to another client, who would see the first one's
+ * history. Returns null unless this call made the account.
+ */
 export async function addClientAccount(db: D1Database, ptId: string, planId: string, name: string, now: Date): Promise<string | null> {
   const id = crypto.randomUUID();
   const free = "SELECT 1 FROM rehab_plans WHERE id = ?2 AND pt_id = ?3 AND client_account_id IS NULL AND archived_at IS NULL";
-  await db.batch([
+  const [made] = await db.batch([
     db.prepare(`INSERT INTO accounts (id, role, pt_id, name, created_at) SELECT ?1, 'client', ?3, ?4, ?5 WHERE EXISTS (${free})`).bind(id, planId, ptId, name, now.toISOString()),
     db.prepare("UPDATE rehab_plans SET client_account_id = ?1 WHERE id = ?2 AND pt_id = ?3 AND client_account_id IS NULL AND archived_at IS NULL").bind(id, planId, ptId),
   ]);
-  const plan = await db.prepare("SELECT client_account_id AS id FROM rehab_plans WHERE id = ? AND pt_id = ?").bind(planId, ptId).first<{ id: string | null }>();
-  return plan?.id ?? null;
+  return made!.meta.changes > 0 ? id : null;
 }
 /** For a client who already has an account with the same PT. */
 export async function linkClient(db: D1Database, ptId: string, planId: string, accountId: string): Promise<boolean> {
@@ -177,11 +197,17 @@ export async function withdrawConsent(db: D1Database, accountId: string, now: Da
 }
 
 export interface AppFeedback { id: string; kind: FeedbackKind; body: string; path: string; createdAt: string; name: string; role: Role; /** Empty for anything written before versions were kept. */ version: string }
-export async function addFeedback(db: D1Database, accountId: string, f: Pick<AppFeedback, "kind" | "body" | "path">, now: Date) {
+export async function addFeedback(db: D1Database, accountId: string, f: Pick<AppFeedback, "kind" | "body" | "path">, now: Date): Promise<"stored" | "repeat" | "refused"> {
   // A second tap within ten minutes is the same feedback.
-  await db.prepare(`INSERT INTO app_feedback (id, account_id, kind, body, path, created_at, version) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?8
-    WHERE NOT EXISTS (SELECT 1 FROM app_feedback WHERE account_id = ?2 AND kind = ?3 AND body = ?4 AND created_at > ?7)`)
-    .bind(crypto.randomUUID(), accountId, f.kind, f.body, f.path, now.toISOString(), later(now, -10 * 60_000), VERSION).run();
+  const same = "SELECT 1 FROM app_feedback WHERE account_id = ?1 AND kind = ?2 AND body = ?3 AND created_at > ?4";
+  const tenMinutesAgo = later(now, -10 * 60_000);
+  const [added, repeat] = await db.batch([
+    db.prepare(`INSERT INTO app_feedback (id, account_id, kind, body, path, created_at, version) SELECT ?5, ?1, ?2, ?3, ?6, ?7, ?8
+      WHERE NOT EXISTS (${same}) AND (SELECT COUNT(*) FROM app_feedback WHERE account_id = ?1 AND created_at > ?9) < ?10`)
+      .bind(accountId, f.kind, f.body, tenMinutesAgo, crypto.randomUUID(), f.path, now.toISOString(), VERSION, later(now, -DAY), LIMITS.feedbackADay),
+    db.prepare(same).bind(accountId, f.kind, f.body, tenMinutesAgo),
+  ]);
+  return added!.meta.changes > 0 ? "stored" : repeat!.results.length ? "repeat" : "refused";
 }
 export async function listFeedback(db: D1Database): Promise<AppFeedback[]> {
   const { results } = await db.prepare(`SELECT f.id, f.kind, f.body, f.path, f.created_at, f.version, a.name, ${ROLE} FROM app_feedback f JOIN accounts a ON a.id = f.account_id ORDER BY f.created_at DESC, f.rowid DESC LIMIT 200`)

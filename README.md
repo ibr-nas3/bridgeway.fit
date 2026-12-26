@@ -30,6 +30,7 @@ Open the link, add a PT, then open the PT's link in a private window. The PT inv
 - `HAND_LINKS` set to `"on"` shows links to pass on by hand. It is for invented clients only.
 - `OWNER_LOGIN` is the Cloudflare Access login page that guards `/owner` and `/on` on the test copy. Without it, the browser stops at the Sign in button. If the Zero Trust team is renamed, change it here too.
 - A daily timer deletes what is past its time. The limits are in `src/domain/retention.ts`.
+- Daily limits on emails and app feedback are `LIMITS` in `src/db/service.ts`. The one on check-ins is `CHECK_INS_A_DAY` in `src/domain/review.ts`.
 
 ## Change details and prices
 

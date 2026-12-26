@@ -6,12 +6,12 @@ const value = (s: FormState, name: string) => { const v = s.values[name]; return
 
 export const titled = (state: FormState, title: string) => (Object.keys(state.errors).length ? `Error: ${title}` : title);
 
-export function ErrorSummary({ errors, prefix = "" }: { errors: Errors; prefix?: string }) {
+export function ErrorSummary({ errors, prefix = "", title = "Check the form" }: { errors: Errors; prefix?: string; title?: string }) {
   const entries = Object.entries(errors);
   if (!entries.length) return null;
   return (
     <div class="error-summary" role="alert" tabindex={-1} autofocus>
-      <h2>Check the form</h2>
+      <h2>{title}</h2>
       <ul>{entries.map(([field, message]) => <li><a href={`#${prefix}${field}`}>{message}</a></li>)}</ul>
     </div>
   );

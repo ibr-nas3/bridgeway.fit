@@ -1,7 +1,7 @@
 import { env as rawEnv } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import app from "../src/index.tsx";
-import { createInvite, createPt, findSession, listPtAccess } from "../src/db/accounts.ts";
+import { addFeedback, createInvite, createPt, findSession, listPtAccess } from "../src/db/accounts.ts";
 import { CONSENT, feedbackPath, hashToken, tokenIn } from "../src/domain/accounts.ts";
 
 type Env = { DB: D1Database; INDEXING: string; ALLOW_WRITES: string; ACCOUNTS?: string; HAND_LINKS?: string; EMAIL?: unknown; FEEDBACK_TO?: string };
@@ -75,6 +75,29 @@ describe("who can open what", () => {
     expect(await Promise.all(tables.map(count))).toEqual(before);
     for (const path of ["/pt", "/pt/rehab"]) expect(await text(get(path, b.pt))).not.toContain("Asha");
   });
+  it("answers HEAD like GET on every page, and changes nothing", async () => {
+    await agree(a); await flare(a, "sore");
+    await post(`/pt/rehab/${a.plan}/annotations`, a.pt, { body: "Two sets", exerciseId: "" });
+    const x = (await db.prepare("SELECT id FROM rehab_exercises WHERE rehab_plan_id = ?").bind(a.plan).first<{ id: string }>())!.id;
+    await post(`/pt/rehab/${a.plan}/exercises/${x}`, a.pt, { name: "Sit to stand", sets: "2", reps: "8" });
+    const note = (await db.prepare("SELECT id FROM weekly_annotations WHERE rehab_plan_id = ? AND change <> ''").bind(a.plan).first<{ id: string }>())!.id;
+    const clientId = (await db.prepare("SELECT client_account_id AS id FROM rehab_plans WHERE id = ?").bind(a.plan).first<{ id: string }>())!.id;
+    const dump = async () => JSON.stringify(await Promise.all(["accounts", "invites", "sessions", "consents", "rehab_plans", "rehab_exercises", "weekly_annotations", "check_ins", "service", "events"]
+      .map(async (t) => (await db.prepare(`SELECT * FROM ${t}`).all()).results)));
+    const before = await dump();
+    let pages = 0;
+    for (const [method, path] of routes) {
+      if (method !== "GET") continue;
+      const url = fill(path.replace(":client", clientId), a, path.includes("annotations") ? note : x);
+      for (const session of [a.pt, a.client, owner]) {
+        const wanted = (await get(url, session)).status;
+        expect([url, (await call("HEAD", url, session)).status]).toEqual([url, wanted]);
+        if (wanted === 200) pages++;
+      }
+    }
+    expect(pages).toBeGreaterThan(20);
+    expect(await dump()).toBe(before);
+  });
   it("keeps each role to its own area", async () => {
     for (const [method, path] of routes) {
       const area = /^\/(pt|client|owner|cover|consent)(\/|$)/.exec(path)?.[1];
@@ -116,6 +139,16 @@ describe("signing in", () => {
     const cookie = both.find((r) => r.status === 303)!.headers.get("Set-Cookie")!;
     for (const part of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"]) expect(cookie).toContain(part);
     expect(await text(get(`/join/${token}`))).toContain("Each link works once");
+  });
+  it("leaves a link working when only its headers are asked for", async () => {
+    const token = await createInvite(db, a.ptAccount, new Date());
+    const sessions = await count("sessions");
+    const r = await call("HEAD", `/join/${token}`);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("Set-Cookie")).toBeNull();
+    expect(await count("sessions")).toBe(sessions);
+    expect(await count(`invites WHERE token_hash = '${await hashToken(token)}' AND used_at IS NULL`)).toBe(1);
+    expect((await post(`/join/${token}`)).status).toBe(303);
   });
   it("refuses links that are old, replaced or made up", async () => {
     const old = await createInvite(db, a.ptAccount, new Date(Date.now() - 8 * 86_400_000));
@@ -202,6 +235,23 @@ describe("consent", () => {
     expect((await flare(a)).headers.get("Location")).toContain("sent=1");
     expect(await count("check_ins")).toBe(before + 1);
   });
+  it("says it wasn't sent, and keeps the note, when consent is withdrawn while it is being sent", async () => {
+    await agree(a);
+    let isSaving = false;
+    const DB = {
+      prepare: (sql: string) => { isSaving ||= sql.startsWith("INSERT INTO check_ins"); return db.prepare(sql); },
+      batch: async (statements: D1PreparedStatement[]) => {
+        if (isSaving) await db.prepare("UPDATE consents SET withdrawn_at = '2030-01-01' WHERE account_id = (SELECT client_account_id FROM rehab_plans WHERE id = ?)").bind(a.plan).run();
+        return db.batch(statements);
+      },
+    } as unknown as D1Database;
+    const r = await call("POST", `/client/${a.plan}/check-in/flare_up`, a.client, { pain: "8", note: "Gave way" }, { ...env, DB });
+    expect(r.status).toBe(409);
+    const html = await r.text();
+    expect(html).toContain("Your check-in was not sent");
+    expect(html).toContain(">Gave way</textarea>");
+    expect(await count(`check_ins WHERE rehab_plan_id = '${a.plan}'`)).toBe(0);
+  });
   it("hides every check-in from the PT once withdrawn, keeps them for the client, and shows them again if they agree again", async () => {
     await agree(a); await flare(a, "Sore on the stairs");
     const pages = ["/pt", "/pt/rehab", `/pt/rehab/${a.plan}`, `/pt/rehab/${a.plan}/preview`];
@@ -279,6 +329,97 @@ describe("app feedback", () => {
     expect(sent[0]!.text).toContain("First");
     expect((await call("POST", "/feedback", a.pt, { ...words, body: "Second" }, mail(async () => { throw new Error("no"); }))).status).toBe(303);
     expect(await count("app_feedback WHERE body IN ('First', 'Second')")).toBe(2);
+  });
+  describe("limit", () => {
+    const sent: unknown[] = [];
+    const e = { ...env, EMAIL: { send: async (m: unknown) => { sent.push(m); } }, FEEDBACK_TO: "owner@bridgeway.test" };
+    const send = (body: string, session = a.pt) => call("POST", "/feedback", session, { ...words, body }, e);
+    const stored = (account = a.ptAccount) => count(`app_feedback WHERE account_id = '${account}'`);
+    const fill = async (times: number) => { for (let i = 0; i < times; i++) expect(await addFeedback(db, a.ptAccount, { kind: "bad", body: `Point ${i}`, path: "/pt" }, new Date())).toBe("stored"); };
+    beforeEach(() => { sent.length = 0; });
+
+    it("takes 20 in a day from one account, then keeps what they typed and says why", async () => {
+      await fill(19);
+      expect((await send("The twentieth")).status).toBe(303);
+      const r = await send("One too many");
+      expect(r.status).toBe(429);
+      const html = await r.text();
+      expect(html).toContain("One too many</textarea>");
+      expect(html).toMatch(/<h2>Your feedback wasn(&#39;|')t saved<\/h2>/);
+      expect(html).toContain('value="bad" checked');
+      expect(html).toMatch(/class="error" id="body-error">This wasn(&#39;|')t saved, because you(&#39;|')ve sent a lot today\. Try again tomorrow\./);
+      expect(await stored()).toBe(20);
+      expect(sent).toHaveLength(1);
+      expect((await send("From Ben", b.pt)).status).toBe(303);
+    });
+    it("takes more after 24 hours", async () => {
+      await fill(20);
+      const at = (hours: number) => new Date(Date.now() + hours * 3_600_000);
+      const words = { kind: "idea", body: "Later", path: "/pt" } as const;
+      expect(await addFeedback(db, a.ptAccount, words, at(23.9))).toBe("refused");
+      expect(await addFeedback(db, a.ptAccount, words, at(24.1))).toBe("stored");
+    });
+    it("treats a repeat as saved, even at the limit, and emails the owner once", async () => {
+      await send("Same words");
+      expect((await send("Same words")).status).toBe(303);
+      expect(sent).toHaveLength(1);
+      await fill(19);
+      expect((await send("Same words")).status).toBe(303);
+      expect(await addFeedback(db, a.ptAccount, { kind: "bad", body: "Same words", path: "/pt" }, new Date())).toBe("repeat");
+      expect(sent).toHaveLength(1);
+      expect(await stored()).toBe(20);
+    });
+    it("can't be passed by sending two at once", async () => {
+      await fill(19);
+      const both = await Promise.all(["x", "y"].map((body) => addFeedback(db, a.ptAccount, { kind: "bad", body, path: "/pt" }, new Date())));
+      expect(both.sort()).toEqual(["refused", "stored"]);
+      expect(await stored()).toBe(20);
+    });
+  });
+});
+
+describe("very large forms", () => {
+  const encode = (form: Record<string, string>) => new URLSearchParams(form).toString();
+  const huge = "x".repeat(70_000);
+  /** With no length given, the body has to be counted as it arrives. */
+  const send = (path: string, session: string | null, form: Record<string, string>, withLength: boolean) => {
+    const body = encode(form);
+    return app.request(ORIGIN + path, {
+      method: "POST", body,
+      headers: { Origin: ORIGIN, "Content-Type": "application/x-www-form-urlencoded", ...(withLength ? { "Content-Length": String(body.length) } : {}), ...(session ? { Cookie: `${COOKIE}=${session}` } : {}) },
+    }, env);
+  };
+
+  it.each([true, false])("are refused and save nothing (length given: %s)", async (withLength) => {
+    await agree(a);
+    const before = await Promise.all(["weekly_annotations", "check_ins"].map(count));
+    for (const [path, session, form] of [
+      [`/pt/rehab/${a.plan}/annotations`, a.pt, { body: "Short", padding: huge }],
+      [`/client/${a.plan}/check-in/flare_up`, a.client, { pain: "8", padding: huge }],
+      ["/sign-in", null, { link: huge }],
+    ] as const) {
+      const r = await send(path, session, form, withLength);
+      expect([path, r.status]).toEqual([path, 413]);
+      const page = await text(r);
+      for (const s of ["too long", "Nothing was saved", "Go back and shorten it"]) expect(page).toContain(s);
+    }
+    expect(await Promise.all(["weekly_annotations", "check_ins"].map(count))).toEqual(before);
+  });
+  // Three bytes each, so nine once encoded for a form. That is the worst a character the fields count can do.
+  const most = (length: number) => "\u6F22".repeat(length);
+  it.each([true, false])("still take the longest fields, in any language (length given: %s)", async (withLength) => {
+    await agree(a);
+    const note = await send(`/pt/rehab/${a.plan}/annotations`, a.pt, { body: most(500), exerciseId: "" }, withLength);
+    expect(note.status).toBe(303);
+    expect((await send(`/client/${a.plan}/check-in/flare_up`, a.client, { pain: "8", note: most(500) }, withLength)).status).toBe(303);
+    const x = (await db.prepare("SELECT id FROM rehab_exercises WHERE rehab_plan_id = ?").bind(a.plan).first<{ id: string }>())!.id;
+    const fields = { name: most(80), sets: "3", reps: most(40), tempo: most(60), how: most(600) };
+    expect((await send(`/pt/rehab/${a.plan}/exercises/${x}`, a.pt, fields, withLength)).status).toBe(303);
+    // Changing it again also sends back what it was before, which doubles most of the form.
+    const was = JSON.stringify({ ...fields, status: "active" });
+    expect((await send(`/pt/rehab/${a.plan}/exercises/${x}`, a.pt, { ...fields, sets: "4", was, why: most(500), status: "active" }, withLength)).status).toBe(303);
+    expect(await count(`weekly_annotations WHERE rehab_plan_id = '${a.plan}' AND length(body) = 500`)).toBe(2);
+    expect(await count(`check_ins WHERE rehab_plan_id = '${a.plan}' AND length(note) = 500`)).toBe(1);
   });
 });
 

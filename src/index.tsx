@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { csrf } from "hono/csrf";
 import { secureHeaders } from "hono/secure-headers";
@@ -47,15 +48,20 @@ app.use(async (c, next) => {
 app.use(trimTrailingSlash());
 app.use(csrf());
 // Choosing a plan only sets a cookie, and an example check-in is answered without being stored.
-// Every other POST writes to D1. See docs/adr/0001.
+// Every other POST writes to D1, and nothing else may. See docs/adr/0001.
 app.use(async (c, next) => {
-  if (c.req.method === "POST" && !c.req.path.startsWith("/your-plan") && !/^\/client\/[^/]+\/check-in\/[^/]+$/.test(c.req.path) && !pageInfo(c).canWrite) {
+  if (!/^(GET|HEAD|OPTIONS)$/.test(c.req.method) && !c.req.path.startsWith("/your-plan") && !/^\/client\/[^/]+\/check-in\/[^/]+$/.test(c.req.path) && !pageInfo(c).canWrite) {
     return c.html(<MessagePage page={pageInfo(c)} title="This preview is read-only"><p>Nothing was saved. Changes are switched off until accounts are added.</p></MessagePage>, 403);
   }
   return next();
 });
 
 app.use(requireAccount);
+// The longest fields come to under 20 KB once encoded, in any language. The rest is room for a form's lists of check-ins.
+app.use(bodyLimit({
+  maxSize: 64 * 1024,
+  onError: (c: Ctx) => c.html(<MessagePage page={pageInfo(c)} title="That form was too long"><p>Nothing was saved. Go back and shorten it, then send it again.</p></MessagePage>, 413),
+}));
 /** With accounts on, a person sees only the client plans of the PT they work with. */
 const canSeePt = (c: Ctx, ptId: string) => !hasAccounts(c) || c.get("account")?.ptId === ptId;
 

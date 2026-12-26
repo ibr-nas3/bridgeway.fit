@@ -1,5 +1,6 @@
 import { KEEP, plusDays, plusMonths } from "../domain/retention.ts";
 import { SESSION_DAYS } from "../domain/accounts.ts";
+import { EVENT_ACCOUNT } from "./service.ts";
 
 /** Everything that belongs to the rehab plans chosen by `which`, then the plans. Notes go before the exercises they mention. */
 const plansGone = (db: D1Database, which: string, ...values: string[]) =>
@@ -7,7 +8,7 @@ const plansGone = (db: D1Database, which: string, ...values: string[]) =>
     .map((from) => db.prepare(`DELETE FROM ${from} (${which})`).bind(...values));
 /** Everything that belongs to the accounts chosen by `which`, then the accounts. Rehab plans must already be free of them. */
 const accountsGone = (db: D1Database, which: string, value: string) =>
-  ["events WHERE kind LIKE 'link:%' AND substr(kind, 6) IN", "app_feedback WHERE account_id IN", "sessions WHERE account_id IN", "invites WHERE account_id IN", "consents WHERE account_id IN", "accounts WHERE id IN"]
+  [`events WHERE ${EVENT_ACCOUNT} IN`, "app_feedback WHERE account_id IN", "sessions WHERE account_id IN", "invites WHERE account_id IN", "consents WHERE account_id IN", "accounts WHERE id IN"]
     .map((from) => db.prepare(`DELETE FROM ${from} (${which})`).bind(value));
 /** Keeps the proof of what was agreed before the account it belongs to goes. */
 const keepProof = (db: D1Database, which: string, value: string, now: Date) =>

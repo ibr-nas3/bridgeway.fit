@@ -1,6 +1,7 @@
 import { env as rawEnv } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import app from "../src/index.tsx";
+import { addCheckIn, getRehabDetail } from "../src/db/rehab.ts";
 import { SELECTION_COOKIE } from "../src/domain/selection.ts";
 
 const env = rawEnv as unknown as { DB: D1Database; INDEXING: string; ALLOW_WRITES: string };
@@ -367,6 +368,147 @@ describe("replies", () => {
   });
 });
 
+describe("a day's limit on check-ins", () => {
+  const flare = (plan: string, note: string, e = env) => post(`/client/${plan}/check-in/flare_up`, { pain: "7", note }, e);
+  const sent = (plan = "example-a") => count(`check_ins WHERE rehab_plan_id = '${plan}' AND logged_at > '${new Date(Date.now() - 3_600_000).toISOString()}'`);
+  const fill = async (n: number) => { for (let i = 1; i <= n; i++) expect((await flare("example-a", `Number ${i}`)).status).toBe(303); };
+  const open = async () => (await getRehabDetail(env.DB, "example-a", "preview"))!.plan;
+  const send = async (note: string, at = new Date()) => addCheckIn(env.DB, await open(), "flare_up", { answers: { pain: 7 }, note }, at, false);
+
+  it("stores the 30th, and refuses the 31st without losing what was typed", async () => {
+    await fill(30);
+    expect(await sent()).toBe(30);
+    const r = await flare("example-a", "My knee gave way");
+    expect(r.status).toBe(429);
+    const html = await r.text();
+    expect(html).toContain('<title>Error: ');
+    expect(html).toMatch(/class="error-summary" role="alert"[^>]*><h2>Your check-in was not sent<\/h2>/);
+    expect(html).toContain("sent a lot of check-ins today");
+    expect(html).toContain("contact your PT directly");
+    expect(html).toContain("Check-ins are not watched around the clock. Call 999 in an emergency, or use NHS 111 for urgent medical help.");
+    expect(html).toContain(">My knee gave way</textarea>");
+    expect(html).toMatch(/name="pain" value="7" checked/);
+    expect(await sent()).toBe(30);
+  });
+  it("keeps ticked symptoms on a refused check-in", async () => {
+    await fill(30);
+    const body = new URLSearchParams([["tags", "swelling"], ["tags", "stiffness"]]);
+    const r = await app.request(`${ORIGIN}/client/example-a/check-in/symptoms`, { method: "POST", body, headers: { Origin: ORIGIN, "Content-Type": "application/x-www-form-urlencoded" } }, env);
+    expect(r.status).toBe(429);
+    expect((await r.text()).match(/name="tags" value="\w+" checked/g)).toHaveLength(2);
+  });
+  it("still calls a repeat sent when the plan is at its limit", async () => {
+    await fill(30);
+    const r = await flare("example-a", "Number 30");
+    expect(r.status).toBe(303);
+    expect(r.headers.get("Location")).toBe("/client/example-a?sent=1");
+    expect(await sent()).toBe(30);
+  });
+  it("counts each plan on its own, and takes more once 24 hours have passed", async () => {
+    await fill(30);
+    expect((await flare("example-b", "Other plan")).status).toBe(303);
+    expect(await sent("example-b")).toBe(1);
+    const tomorrow = (hours: number) => new Date(Date.now() + hours * 3_600_000);
+    expect(await send("Too soon", tomorrow(23))).toBe("limit");
+    expect(await send("Next day", tomorrow(25))).toBe("stored");
+  });
+  it("says what became of each one, even when two arrive together", async () => {
+    await fill(29);
+    expect((await Promise.all([send("One"), send("Two")])).sort()).toEqual(["limit", "stored"]);
+    expect(await sent()).toBe(30);
+    const newest = (await first<{ note: string }>("SELECT note FROM check_ins WHERE rehab_plan_id = 'example-a' ORDER BY logged_at DESC, rowid DESC LIMIT 1"))!;
+    expect(await send(newest.note)).toBe("repeat");
+    const plan = await open();
+    await env.DB.prepare("UPDATE rehab_plans SET archived_at = '2030-01-01' WHERE id = 'example-a'").run();
+    expect(await addCheckIn(env.DB, plan, "flare_up", { answers: { pain: 7 }, note: newest.note }, new Date(), false)).toBe("archived");
+  });
+  it("says it wasn't sent when the plan closes while it is being sent", async () => {
+    let isSaving = false;
+    const DB = {
+      prepare: (sql: string) => { isSaving ||= sql.startsWith("INSERT INTO check_ins"); return env.DB.prepare(sql); },
+      batch: async (statements: D1PreparedStatement[]) => {
+        if (isSaving) await env.DB.prepare("UPDATE rehab_plans SET archived_at = '2030-01-01' WHERE id = 'example-a'").run();
+        return env.DB.batch(statements);
+      },
+    } as unknown as D1Database;
+    const r = await flare("example-a", "Just as it closed", { ...env, DB });
+    expect(r.status).toBe(409);
+    const page = await text(r);
+    expect(page).toContain("Your check-in was not sent");
+    expect(page).toContain("Just as it closed");
+  });
+});
+
+describe("many check-ins waiting", () => {
+  const page = "/pt/rehab/example-a";
+  /** Oldest first. The 25th is a flare-up, so it comes before 24 that have waited longer. */
+  const wait = (from: number, to: number) => env.DB.batch(Array.from({ length: to - from + 1 }, (_, i) => from + i).map((n) =>
+    env.DB.prepare("INSERT INTO check_ins (id, rehab_plan_id, method, answers, note, logged_at, pain_cap, needs_look) VALUES (?, 'example-a', ?, ?, ?, ?, 4, 1)")
+      .bind(`w${n}`, n === 25 ? "flare_up" : "pulse", n === 25 ? '{"pain":9}' : '{"pain":"same","effort":"right","ready":"yes"}', `Waiting note ${n}.`, new Date(Date.now() - (100 - n) * 60_000).toISOString())));
+  /** Flare-ups first, then the longest wait: the order Today uses. */
+  const urgent = ["w25", "w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9"];
+  const html = async (path = page) => (await get(path)).text();
+  const cards = (h: string) => [...h.split('<div class="waiting">').slice(1)].map((card) => /name="open" value="([^"]+)"/.exec(card)![1]!);
+  const waiting = async () => (await env.DB.prepare("SELECT id FROM check_ins WHERE rehab_plan_id = 'example-a' AND looked_at IS NULL AND needs_look = 1").all<{ id: string }>()).results.map((r) => r.id);
+  const ids = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `w${from + i}`);
+  /** Every value a form on the page could send under this name. */
+  const values = (h: string, name: string) => [...h.matchAll(new RegExp(`name="${name}" value="([^"]+)"`, "g"))].map((m) => m[1]!);
+  const section = (h: string) => h.split('aria-labelledby="open"')[1]!.split("</section>")[0]!;
+  const send = (path: string, pairs: string[][]) => app.request(ORIGIN + path, { method: "POST", body: new URLSearchParams(pairs), headers: { Origin: ORIGIN, "Content-Type": "application/x-www-form-urlencoded" } }, env);
+  beforeEach(async () => { await settle(); await wait(1, 25); });
+
+  it("shows the 10 most urgent in full, lists the other 15, and keeps the full total in the heading", async () => {
+    const h = await html();
+    expect(h).toContain("Waiting for you (25)");
+    expect(cards(h)).toEqual(urgent);
+    expect(section(h)).toContain("15 more are waiting. They appear here as you deal with these.");
+    const rest = section(h).split("15 more are waiting")[1]!;
+    expect(rest.match(/<li>/g)).toHaveLength(15);
+    expect(rest).not.toContain("<input");
+    for (const name of ["answers", "open"]) expect([...new Set(values(section(h), name))].sort()).toEqual([...urgent].sort());
+  });
+  it("leaves everything not shown in full waiting after a reply", async () => {
+    const card = section(await html()).split('<div class="waiting">')[1]!.split("</details>")[0]!;
+    const pairs = ["open", "shown", "answers"].flatMap((name) => values(card, name).map((v) => [name, v]));
+    expect((await send(`${page}/annotations`, [...pairs, ["body", "Thanks"], ["exerciseId", ""], ["save", "reply"]])).status).toBe(303);
+    expect((await waiting()).sort()).toEqual(ids(10, 24).sort());
+    expect(cards(await html())).toEqual(ids(10, 19));
+  });
+  it("leaves everything not shown in full waiting after marking one as looked at", async () => {
+    const form = section(await html()).split(`action="${page}/looked"`)[1]!.split("</form>")[0]!;
+    const pairs = ["open", "shown"].flatMap((name) => values(form, name).map((v) => [name, v]));
+    await send(`${page}/looked`, pairs);
+    const left = await waiting();
+    expect(left).toHaveLength(24);
+    expect(left).toEqual(expect.arrayContaining(ids(10, 24)));
+  });
+  it("shows the one being replied to in full, even when it is not among the most urgent", async () => {
+    const r = await send(`${page}/annotations`, [["open", "w24"], ["answers", "w23"], ["body", "x".repeat(501)], ["exerciseId", ""], ["save", "reply"]]);
+    expect(r.status).toBe(422);
+    const h = await r.text();
+    // What was ticked stays on the page and ticked, and the total in full is still 10.
+    expect(cards(h)).toHaveLength(10);
+    expect(cards(h)).toEqual(expect.arrayContaining(["w23", "w24", ...urgent.slice(0, 8)]));
+    const [, opened] = h.split('<details class="reply" name="reply" open');
+    expect(opened!.split("</details>")[0]).toContain('name="open" value="w24"');
+    expect(opened!.split("</details>")[0]).toMatch(/name="answers" value="w23" checked/);
+  });
+  it("grows in a straight line, however many are waiting or routine", async () => {
+    await env.DB.batch(Array.from({ length: 60 }, (_, i) => env.DB.prepare("INSERT INTO check_ins (id, rehab_plan_id, method, answers, logged_at, pain_cap, needs_look) VALUES (?, 'example-a', 'pulse', '{}', ?, 4, 0)")
+      .bind(`q${i}`, new Date(Date.now() - (200 - i) * 60_000).toISOString())));
+    const small = await html();
+    await wait(26, 50);
+    const big = await html();
+    expect(big).toContain("Waiting for you (50)");
+    expect(cards(big)).toHaveLength(10);
+    for (const name of ["answers", "shown"]) expect(values(big, name)).toHaveLength(values(small, name).length);
+    // Thirty routine ones on each card's two forms, newest first.
+    expect(values(big, "shown")).toHaveLength(10 * 2 * 30);
+    expect(values(big, "shown")).toContain("q59");
+    expect(big.length - small.length).toBeLessThan(25 * 1000);
+  });
+});
+
 describe("changing a plan", () => {
   const x = (more: Record<string, string>) => ({ name: "Step-ups", sets: "2", reps: "8", tempo: "", how: "", status: "active", why: "", ...more });
   const path = "/pt/rehab/example-a/exercises/example-a-x0";
@@ -480,6 +622,27 @@ describe("write protection", () => {
     expect(await Promise.all(tables.map(count))).toEqual(before);
     expect(await count("client_plans WHERE archived_at IS NOT NULL")).toBe(0);
     expect((await post("/your-plan", { plan: "example-pt/example-monthly", quantity: "1" }, readOnly)).status).toBe(303);
+  });
+  it("changes nothing when only the headers of a page are asked for", async () => {
+    const preview = { ...readOnly, ACCOUNTS: "off" };
+    const rows = async (table: string) => (await env.DB.prepare(`SELECT * FROM ${table} ORDER BY id`).all<{ id: string; rehab_plan_id: string }>()).results;
+    const tables = ["weekly_annotations", "rehab_exercises", "check_ins"] as const;
+    const [notes, exercises, checkIns] = await Promise.all(tables.map(rows));
+    const paths = [
+      ...notes!.map((n) => `/pt/rehab/${n.rehab_plan_id}/annotations/${n.id}`),
+      ...exercises!.map((x) => `/pt/rehab/${x.rehab_plan_id}/exercises/${x.id}`),
+      "/client/example-a/check-in/flare_up",
+    ];
+    expect(paths.length).toBeGreaterThan(10);
+    for (const path of paths) expect([path, (await app.request(ORIGIN + path, { method: "HEAD" }, preview)).status]).toEqual([path, 200]);
+    expect(await Promise.all(tables.map(rows))).toEqual([notes, exercises, checkIns]);
+  });
+  it("refuses any other way of writing when read-only", async () => {
+    for (const method of ["PUT", "PATCH", "DELETE"]) {
+      const r = await app.request(`${ORIGIN}/pt/rehab/example-a`, { method, headers: { Origin: ORIGIN, "Content-Type": "application/json" } }, readOnly);
+      expect([method, r.status]).toEqual([method, 403]);
+    }
+    expect((await app.request(`${ORIGIN}/pt`, { method: "HEAD" }, readOnly)).status).toBe(200);
   });
   it("answers an example check-in without storing it, and never echoes a note", async () => {
     const before = await count("check_ins");

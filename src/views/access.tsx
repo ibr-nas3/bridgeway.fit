@@ -248,13 +248,13 @@ const PAGE_NAMES: readonly (readonly [RegExp, string])[] = [
 ];
 export const pageName = (path: string) => PAGE_NAMES.find(([p]) => p.test(path))?.[1] ?? path;
 
-export function FeedbackPage({ page, from, state, sent }: { page: PageInfo; from: string; state: FormState; sent: boolean }) {
+export function FeedbackPage({ page, from, state, sent, isRefused }: { page: PageInfo; from: string; state: FormState; sent: boolean; /** Nothing is wrong with the form: they have reached the day's limit. */ isRefused?: boolean }) {
   return (
     <Layout page={page} title={titled(state, "Tell us what you think")} description="Tell Bridgeway what works and what doesn't." isPrivate area={areaOf(page.account)} narrow>
       <h1>Tell us what you think</h1>
       <Saved message={sent ? "Thank you, that's saved. Send another, or close this page." : undefined} />
       <p class="intro">Good, bad or half an idea. Blunt is helpful. This goes to Bridgeway, not to your {page.account?.role === "client" ? "PT" : "client"}.</p>
-      <ErrorSummary errors={state.errors} />
+      <ErrorSummary errors={state.errors} title={isRefused ? "Your feedback wasn't saved" : undefined} />
       <WriteForm action="/feedback" canWrite={page.canWrite}>
         <input type="hidden" name="from" value={from} />
         <p class="quiet">About: {pageName(from)}</p>
